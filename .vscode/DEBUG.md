@@ -7,8 +7,8 @@ VS Code と GDB を使用して、BroccoliEngine（Launcher）のソースレベ
 ## 前提条件
 
 * **VS Code 拡張機能**: `C/C++` (`ms-vscode.cpptools`) および `CMake Tools` (`ms-vscode.cmake-tools`) がインストールされていること（`.vscode/extensions.json` 推奨）
-* **デバッガ**: MSYS2 GDB (`C:/msys64/mingw64/bin/gdb.exe`) がインストールされていること（未導入の場合は [ToolSetup.md](../Engine/Documents/ToolSetup.md) 参照）
-* **初期セットアップ**: `CMakeUserPresets.json` の設定が完了していること（未設定の場合は [BuildSetup.md](../Engine/Documents/BuildSetup.md) 参照）
+* **デバッガ**: MSYS2 GDB (`C:/msys64/mingw64/bin/gdb.exe`) がインストールされていること（未導入の場合は [ToolSetup.md](../Documents/ToolSetup.md) 参照）
+* **初期セットアップ**: `CMakeUserPresets.json` の設定が完了していること（未設定の場合は [BuildSetup.md](../Documents/BuildSetup.md) 参照）
 
 ---
 
