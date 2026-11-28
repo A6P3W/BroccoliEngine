@@ -24,9 +24,9 @@ BroccoliEngine は、C++26 / raylib / vcpkg をベースとした2Dゲームエ�
 BroccoliEngine 本体の開発環境をセットアップする手順です。
 
 1. **ステップ 1: 開発ツールのインストール（未導入の場合）**  
-[ToolSetup.md](Engine/Documents/ToolSetup.md) を参照してインストールを行ってください。
+[ToolSetup.md](Documents/ToolSetup.md) を参照してインストールを行ってください。
 2. **ステップ 2: ビルド環境の準備（初期セットアップ）**  
-[BuildSetup.md](Engine/Documents/BuildSetup.md) を参照して初期セットアップを行ってください。
+[BuildSetup.md](Documents/BuildSetup.md) を参照して初期セットアップを行ってください。
 
 ---
 
@@ -91,9 +91,9 @@ VS Code と GDB を使用したソースレベルデバッグの手順につい�
 
 `--control` を指定すると、`broccoli.bat control` から Engine を操作できます。
 
-[Auto-Control-C++使用方法](./Engine/Documents/Auto-Control-C++使用方法.md)
+[Auto-Control-C++使用方法](./Documents/AutoControlCpp.md)
 
-[Auto-Control-CLI使用方法](./Engine/Documents/Auto-Control-CLI使用方法.md)
+[Auto-Control-CLI使用方法](./Documents/AutoControlCli.md)
 
 ---
 

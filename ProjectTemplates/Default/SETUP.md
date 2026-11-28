@@ -23,7 +23,7 @@ git submodule update --init --recursive
 
 MinGW-w64 GCC、CMake、vcpkg、Python、uv などのツールのインストールがまだお済みでない場合は、以下のドキュメントを参照して導入してください。
 
-* **[開発ツールセットアップ手順 (ToolSetup)](BroccoliEngine/Engine/Documents/ToolSetup.md)**
+* **[開発ツールセットアップ手順 (ToolSetup)](BroccoliEngine/Documents/ToolSetup.md)**
 
 ---
 
@@ -31,7 +31,7 @@ MinGW-w64 GCC、CMake、vcpkg、Python、uv などのツールのインストー
 
 ツールの導入完了後、Python ツール環境の同期および `CMakeUserPresets.json` の設定が必要です。詳細な手順は以下のドキュメントを参照してください。
 
-* **[ビルド環境セットアップ手順 (BuildSetup)](BroccoliEngine/Engine/Documents/BuildSetup.md)**
+* **[ビルド環境セットアップ手順 (BuildSetup)](BroccoliEngine/Documents/BuildSetup.md)**
 
 ---
 
