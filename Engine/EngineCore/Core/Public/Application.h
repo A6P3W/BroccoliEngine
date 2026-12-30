@@ -1,9 +1,12 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
+#include <optional>
 
 #include "BroccoliEngineAPI.h"
 #include "EngineUpdateControl.h"
+#include "FrameCapture.h"
 
 class FAutomationSubsystem;
 
@@ -20,6 +23,9 @@ class BROCCOLI_ENGINE_API Application {
   /// @brief アプリケーションが保持するエンジン更新制御クラスを取得する。
   static FEngineUpdateControl* GetUpdateControl();
   static void* GetImGuiContext();
+  /// @brief 最後に描き終えたフレームの画素を読み取る。メインスレッドのフレームの外で呼ぶ。
+  /// @param IncludeEditor trueならEditorのUIを含むウィンドウ全体、falseなら1920x1080のゲーム画面
+  static FFrameCaptureResult CaptureFrame(bool IncludeEditor);
 
  private:
   /// @brief 1フレーム分の各サブシステムおよびWorldの更新処理を行う。
@@ -29,6 +35,8 @@ class BROCCOLI_ENGINE_API Application {
   bool EngineUpdate(float DeltaTime, bool ProcessInput);
   /// @brief Control機能のコマンドキューを処理する。
   void ControlUpdate();
+  /// @brief 描き終えたフレームに対する撮影要求を処理する。
+  void CaptureUpdate();
   /// @brief 保留中のシーン切替を実行し、Editor用オフスクリーンバッファを更新する。
   /// @return レベル切替完了後の指定により、直後にエンジン更新を停止する場合はtrue
   bool ProcessSceneChanges();
@@ -41,6 +49,10 @@ class BROCCOLI_ENGINE_API Application {
   void Shutdown();
   void InitializeAutomation();
   bool InitOffscreenBuffer(int Width, int Height);
+  void DrawEditorGameView();
+  FFrameCaptureResult CaptureLastFrame(bool IncludeEditor) const;
+  FFrameCaptureResult CaptureGameView() const;
+  FFrameCaptureResult CaptureEditorWindow() const;
 
   /// @brief エンジン更新の停止・再開・ステップ実行および非同期操作の状態管理。
   FEngineUpdateControl UpdateControl;
@@ -51,6 +63,10 @@ class BROCCOLI_ENGINE_API Application {
   bool AudioInitialized = false;
   bool ImGuiInitialized = false;
   void* OffscreenBuffer = nullptr;
+  /// @brief Editor専用の描画を除いたゲーム画面。EditorでControlが有効な場合だけ確保する。
+  void* EditorGameViewBuffer = nullptr;
+  /// @brief 最後に描き終えたフレームのシーン世代。1フレームも描いていなければ空。
+  std::optional<uint64_t> DrawnSceneGeneration;
 
   std::unique_ptr<FAutomationSubsystem> AutomationSubsystem;
 };

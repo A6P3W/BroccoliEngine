@@ -31,6 +31,7 @@ struct FAutomationSubsystem::FImpl {
     }
 
     CommandQueue = std::make_unique<FAutomationCommandQueue>();
+    CaptureQueue = std::make_unique<FAutomationCommandQueue>();
     WorldAdapter = std::make_unique<FAutomationWorldService>();
     FAutomationDiscoveryService DiscoveryAdapter;
     HttpRequestExecutor = std::make_unique<FAutomationHttpRequestExecutor>(*CommandQueue, Config);
@@ -65,6 +66,8 @@ struct FAutomationSubsystem::FImpl {
         *HttpRequestExecutor, *CommandQueue, *SystemCommandRegistry
     );
     LogController = std::make_unique<FAutomationLogController>(*HttpRequestExecutor, *CommandQueue);
+    ScreenshotController =
+        std::make_unique<FAutomationScreenshotController>(*HttpRequestExecutor, *CaptureQueue);
     HttpServer = std::make_unique<FAutomationHttpServer>(
         Config,
         FAutomationHttpControllers{
@@ -72,7 +75,8 @@ struct FAutomationSubsystem::FImpl {
             *DiscoveryController,
             *InvocationController,
             *SystemController,
-            *LogController
+            *LogController,
+            *ScreenshotController
         }
     );
     if (!HttpServer->Start()) {
@@ -132,11 +136,10 @@ struct FAutomationSubsystem::FImpl {
     if (ControlRegistration) {
       ControlRegistration->Remove();
     }
-    if (CommandQueue) {
-      CommandQueue->StopAcceptingCommands();
-      CommandQueue->CancelAll(
-          EAutomationErrorCode::EngineShuttingDown, "The engine is shutting down."
-      );
+    for (FAutomationCommandQueue* Queue : {CommandQueue.get(), CaptureQueue.get()}) {
+      if (Queue == nullptr) continue;
+      Queue->StopAcceptingCommands();
+      Queue->CancelAll(EAutomationErrorCode::EngineShuttingDown, "The engine is shutting down.");
     }
     if (HttpServer) {
       HttpServer->Stop();
@@ -144,6 +147,7 @@ struct FAutomationSubsystem::FImpl {
 
     HttpServer.reset();
     ControlRegistration.reset();
+    ScreenshotController.reset();
     LogController.reset();
     SystemController.reset();
     InvocationController.reset();
@@ -155,10 +159,13 @@ struct FAutomationSubsystem::FImpl {
     FAutomationRegistrationStore::Get().Detach();
     ComponentMethodRegistry.reset();
     MethodRegistry.reset();
+    CaptureQueue.reset();
     CommandQueue.reset();
   }
 
   std::unique_ptr<FAutomationCommandQueue> CommandQueue;
+  // 変更系のコマンドはフレームの途中で処理されるため、撮影だけは別のキューで描き終えた後に処理する。
+  std::unique_ptr<FAutomationCommandQueue> CaptureQueue;
   std::unique_ptr<FAutomationActorMethodRegistry> MethodRegistry;
   std::unique_ptr<FAutomationComponentMethodRegistry> ComponentMethodRegistry;
   std::unique_ptr<FAutomationSystemCommandRegistry> SystemCommandRegistry;
@@ -169,6 +176,7 @@ struct FAutomationSubsystem::FImpl {
   std::unique_ptr<FAutomationInvocationController> InvocationController;
   std::unique_ptr<FAutomationSystemController> SystemController;
   std::unique_ptr<FAutomationLogController> LogController;
+  std::unique_ptr<FAutomationScreenshotController> ScreenshotController;
   std::unique_ptr<FAutomationHttpServer> HttpServer;
   std::unique_ptr<FAutomationControlRegistration> ControlRegistration;
 };
@@ -182,6 +190,10 @@ bool FAutomationSubsystem::Initialize(const FAutomationConfig& Config) {
 }
 
 void FAutomationSubsystem::Update() { ImplPtr->Update(); }
+
+void FAutomationSubsystem::UpdateCaptures() {
+  if (ImplPtr->CaptureQueue) ImplPtr->CaptureQueue->ProcessCommands();
+}
 
 void FAutomationSubsystem::Shutdown() {
   if (ImplPtr) {

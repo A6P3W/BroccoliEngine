@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <optional>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "BroccoliRaylib.h"
@@ -627,6 +629,15 @@ struct FVisibilityVisitor {
 
 class RenderSystemImpl {
  public:
+  void Submit2D(RenderCommand Command) {
+    Command.EditorOnly = EditorScopeActive;
+    CommandBuffer.push_back(std::move(Command));
+  }
+  void Submit3D(RenderCommand3D Command) {
+    Command.EditorOnly = EditorScopeActive;
+    CommandBuffer3D.push_back(std::move(Command));
+  }
+
   std::vector<RenderCommand> CommandBuffer;
   std::vector<RenderCommand3D> CommandBuffer3D;
   std::optional<FDirectionalLightRenderData> DirectionalLight;
@@ -635,6 +646,7 @@ class RenderSystemImpl {
   FVector2D RenderTargetSize = {
       static_cast<float>(VirtualWidth), static_cast<float>(VirtualHeight)
   };
+  bool EditorScopeActive = false;
   bool BViewCullingEnabled = true;
   float ViewCullingMargin = 8.0f;
   std::size_t LastSubmittedCommandCount = 0;
@@ -660,9 +672,7 @@ void RenderSystem::SubmitGraph(
     int Alpha,
     const FColor& Tint
 ) {
-  Impl->CommandBuffer.push_back(
-      {{Priority, Alpha, Space}, GraphData{Location, Rotation, Scale, Handle, Tint}}
-  );
+  Impl->Submit2D({{Priority, Alpha, Space}, GraphData{Location, Rotation, Scale, Handle, Tint}});
 }
 
 void RenderSystem::SubmitCircle(
@@ -673,7 +683,7 @@ void RenderSystem::SubmitCircle(
     RenderSpace Space,
     int Priority
 ) {
-  Impl->CommandBuffer.push_back(
+  Impl->Submit2D(
       {{Priority, static_cast<int>(Color.A), Space}, CircleData{Location, Radius, Color, Fill}}
   );
 }
@@ -687,7 +697,7 @@ void RenderSystem::SubmitBox(
     RenderSpace Space,
     int Priority
 ) {
-  Impl->CommandBuffer.push_back(
+  Impl->Submit2D(
       {{Priority, static_cast<int>(Color.A), Space},
        BoxData{Location, WidthHeight, Rotation, Color, Fill}}
   );
@@ -701,7 +711,7 @@ void RenderSystem::SubmitText(
     RenderSpace Space,
     int Priority
 ) {
-  Impl->CommandBuffer.push_back(
+  Impl->Submit2D(
       {{Priority, static_cast<int>(Color.A), Space}, TextData{Location, Text, Color, Handle}}
   );
 }
@@ -709,9 +719,7 @@ void RenderSystem::SubmitText(
 void RenderSystem::SubmitLine(
     FVector2D Start, FVector2D End, const FColor& Color, RenderSpace Space, int Priority
 ) {
-  Impl->CommandBuffer.push_back(
-      {{Priority, static_cast<int>(Color.A), Space}, LineData{Start, End, Color}}
-  );
+  Impl->Submit2D({{Priority, static_cast<int>(Color.A), Space}, LineData{Start, End, Color}});
 }
 
 void RenderSystem::SubmitRectGraph(
@@ -724,33 +732,31 @@ void RenderSystem::SubmitRectGraph(
     int Alpha,
     const FColor& Tint
 ) {
-  Impl->CommandBuffer.push_back(
-      {{Priority, Alpha, Space}, RectGraphData{Dest, SrcLoc, SrcSize, Handle, Tint}}
-  );
+  Impl->Submit2D({{Priority, Alpha, Space}, RectGraphData{Dest, SrcLoc, SrcSize, Handle, Tint}});
 }
 
 void RenderSystem::SubmitCube(
     const FTransform3D& Transform, const FColor& Color, bool Fill, ERenderLayer3D Layer
 ) {
-  Impl->CommandBuffer3D.push_back({Layer, CubeRenderData{Transform, Color, Fill}});
+  Impl->Submit3D({Layer, CubeRenderData{Transform, Color, Fill}});
 }
 
 void RenderSystem::SubmitSphere(
     const FVector3D& Center, float Radius, const FColor& Color, bool Fill, ERenderLayer3D Layer
 ) {
-  Impl->CommandBuffer3D.push_back({Layer, SphereRenderData{Center, Radius, Color, Fill}});
+  Impl->Submit3D({Layer, SphereRenderData{Center, Radius, Color, Fill}});
 }
 
 void RenderSystem::SubmitLine3D(
     const FVector3D& Start, const FVector3D& End, const FColor& Color, ERenderLayer3D Layer
 ) {
-  Impl->CommandBuffer3D.push_back({Layer, Line3DRenderData{Start, End, Color}});
+  Impl->Submit3D({Layer, Line3DRenderData{Start, End, Color}});
 }
 
 void RenderSystem::SubmitStaticMesh(
     const FTransform3D& Transform, int ModelHandle, const FColor& Tint, int MaterialHandle
 ) {
-  Impl->CommandBuffer3D.push_back(
+  Impl->Submit3D(
       {ERenderLayer3D::World, StaticMeshRenderData{Transform, ModelHandle, Tint, MaterialHandle}}
   );
 }
@@ -768,7 +774,7 @@ void RenderSystem::SubmitSprite3D(
     ESpriteBillboardMode BillboardMode,
     const FColor& Tint
 ) {
-  Impl->CommandBuffer3D.push_back(
+  Impl->Submit3D(
       {ERenderLayer3D::World,
        Sprite3DRenderData{
            Transform, Size, Pivot, RotationDegrees, TextureHandle, Tint, BillboardMode
@@ -777,7 +783,7 @@ void RenderSystem::SubmitSprite3D(
 }
 
 void RenderSystem::SubmitGrid3D(int Slices, float Spacing, EGridPlane Plane) {
-  Impl->CommandBuffer3D.push_back({ERenderLayer3D::World, GridRenderData{Slices, Spacing, Plane}});
+  Impl->Submit3D({ERenderLayer3D::World, GridRenderData{Slices, Spacing, Plane}});
 }
 
 FVector2D RenderSystem::WorldToScreen(const FVector2D& worldPos) const {
@@ -1121,6 +1127,29 @@ void RenderSystem::Draw() {
   SortCommands();
   DrawCommands(Context);
   Impl->CommandBuffer.clear();
+}
+
+void RenderSystem::DrawGameView() {
+  auto AllCommands = std::exchange(Impl->CommandBuffer, {});
+  auto AllCommands3D = std::exchange(Impl->CommandBuffer3D, {});
+  const auto Light = Impl->DirectionalLight;
+  const auto IsGameCommand = [](const auto& Command) { return !Command.EditorOnly; };
+  std::ranges::copy_if(AllCommands, std::back_inserter(Impl->CommandBuffer), IsGameCommand);
+  std::ranges::copy_if(AllCommands3D, std::back_inserter(Impl->CommandBuffer3D), IsGameCommand);
+  Draw();
+  Impl->CommandBuffer = std::move(AllCommands);
+  Impl->CommandBuffer3D = std::move(AllCommands3D);
+  Impl->DirectionalLight = Light;
+}
+
+FEditorRenderScope::FEditorRenderScope(bool EditorOnly) {
+  bool& Active = RenderSystem::GetInstance().Impl->EditorScopeActive;
+  Previous = Active;
+  Active = Previous || EditorOnly;
+}
+
+FEditorRenderScope::~FEditorRenderScope() {
+  RenderSystem::GetInstance().Impl->EditorScopeActive = Previous;
 }
 
 void RenderSystem::SetCameraView(MCamera2DComponent* m) { Impl->MainCamera = m; }

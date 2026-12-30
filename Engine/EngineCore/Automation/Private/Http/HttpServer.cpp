@@ -122,6 +122,20 @@ FAutomationLogQueryText ParseLogQuery(const httplib::Request& Request) {
   return Query;
 }
 
+FAutomationScreenshotQueryText ParseScreenshotQuery(const httplib::Request& Request) {
+  FAutomationScreenshotQueryText Query;
+  for (const auto& [Name, Value] : Request.params) {
+    if (Name != "includeEditor") {
+      Query.HasUnknownParameter = true;
+    } else if (Query.IncludeEditor) {
+      Query.HasDuplicateParameter = true;
+    } else {
+      Query.IncludeEditor = Value;
+    }
+  }
+  return Query;
+}
+
 FAutomationActorQueryText ParseActorQuery(const httplib::Request& Request) {
   FAutomationActorQueryText Query;
   for (const auto& [Name, Value] : Request.params) {
@@ -201,6 +215,32 @@ struct FAutomationHttpServer::Impl {
             const FAutomationHttpResponse ApiResponse =
                 Controllers.World.GetWorldActors(ParseActorQuery(Request));
             SetJsonResponse(Response, ApiResponse.StatusCode, ApiResponse.Body);
+          } catch (...) {
+            SetJsonResponse(
+                Response,
+                500,
+                MakeAutomationError(EAutomationErrorCode::InternalError, InternalErrorMessage)
+            );
+          }
+        }
+    );
+    Server.Get(
+        "/api/v1/screenshot", [this](const httplib::Request& Request, httplib::Response& Response) {
+          try {
+            auto Screenshot = Controllers.Screenshot.GetScreenshot(ParseScreenshotQuery(Request));
+            if (!Screenshot) {
+              SetJsonResponse(Response, Screenshot.error().StatusCode, Screenshot.error().Body);
+              return;
+            }
+            Response.status = 200;
+            Response.set_header("Cache-Control", "no-store");
+            Response.set_header("X-Broccoli-Width", std::to_string(Screenshot->Width));
+            Response.set_header("X-Broccoli-Height", std::to_string(Screenshot->Height));
+            Response.set_header(
+                "X-Broccoli-Completed-Engine-Updates",
+                std::to_string(Screenshot->CompletedEngineUpdates)
+            );
+            Response.set_content(std::move(Screenshot->Png), "image/png");
           } catch (...) {
             SetJsonResponse(
                 Response,

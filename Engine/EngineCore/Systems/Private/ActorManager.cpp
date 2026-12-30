@@ -12,6 +12,7 @@
 #include "Actor.h"
 #include "CollisionSystem.h"
 #include "PhysicsSystem3D.h"
+#include "RenderSystem.h"
 namespace {
 std::atomic<FActorId> NextActorId = 1;
 
@@ -74,6 +75,7 @@ void FActorManager::Update(float DeltaTime) {
   for (auto& object : ImplPtr->Actors) {
     if (object && !object->IsPendingDestroy()) {
       if (ImplPtr->World->IsSimulating() || object->IsEditorActor() || object->CanUpdateAnytime()) {
+        const FEditorRenderScope Scope(object->IsEditorActor());
         object->Update(DeltaTime);
       }
     }
@@ -82,6 +84,7 @@ void FActorManager::Update(float DeltaTime) {
 
 void FActorManager::Draw() {
   for (auto& object : ImplPtr->Actors) {
+    const FEditorRenderScope Scope(object->IsEditorActor());
     object->Draw();
   }
 }

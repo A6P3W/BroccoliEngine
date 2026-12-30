@@ -1,9 +1,20 @@
 #include "EditorSelectPointComponent.h"
 
 #include "Actor.h"
+#include "RenderSystem.h"
 #include "Sprite2DComponent.h"
-#ifdef _EDITOR
+
 namespace {
+class MEditorOnlySpriteComponent final : public MSprite2DComponent {
+ public:
+  DEFINE_ACTOR_COMPONENT_CLASS(MEditorOnlySpriteComponent)
+  void Draw() override {
+    const FEditorRenderScope Scope(true);
+    MSprite2DComponent::Draw();
+  }
+};
+
+#ifdef _EDITOR
 void AttachSelectPoint(AActor* Actor) {
   auto* SelectPoint = NewObject<EditorSelectPointComponent>(Actor);
   if (SelectPoint) SelectPoint->RegisterComponent();
@@ -11,8 +22,8 @@ void AttachSelectPoint(AActor* Actor) {
 
 const bool SelectPointCallbackRegistered =
     (AActor::SetWorldAssignedCallback(&AttachSelectPoint), true);
-}  // namespace
 #endif
+}  // namespace
 
 EditorSelectPointComponent::EditorSelectPointComponent() {}
 
@@ -24,7 +35,7 @@ void EditorSelectPointComponent::Selected(bool bSelected) {
 }
 
 void EditorSelectPointComponent::OnRegister() {
-  SelectPointSprite = NewObject<MSprite2DComponent>(GetOwner());
+  SelectPointSprite = NewObject<MEditorOnlySpriteComponent>(GetOwner());
   if (SelectPointSprite == nullptr) {
     return;
   }

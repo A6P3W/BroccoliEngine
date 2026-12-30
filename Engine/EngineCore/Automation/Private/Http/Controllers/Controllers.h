@@ -3,6 +3,7 @@
 #include "DiscoveryController.h"
 #include "InvocationController.h"
 #include "LogController.h"
+#include "ScreenshotController.h"
 #include "SystemController.h"
 #include "WorldController.h"
 
@@ -12,4 +13,5 @@ struct FAutomationHttpControllers {
   FAutomationInvocationController& Invocation;
   FAutomationSystemController& System;
   FAutomationLogController& Log;
+  FAutomationScreenshotController& Screenshot;
 };
