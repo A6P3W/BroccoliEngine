@@ -31,6 +31,7 @@ struct FImGuiFramePlacement {
 FImGuiFrameSize GetLastImGuiFrameSize();
 
 /// @brief 最後に描き終えたImGuiフレームを、現在の描画先へもう一度描く。
+/// AddCallbackで登録された描画コールバックは実行しない。
 void DrawLastImGuiFrame(
     EImGuiFrameContent Content, const FImGuiFramePlacement& Placement, int TargetHeight
 );

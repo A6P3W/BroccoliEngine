@@ -62,6 +62,7 @@ broccoli.bat control screenshot --include-editor
 | `--include-editor` | パネルを含む Editor のウィンドウ全体 | 最後に描いたときのウィンドウの大きさ |
 
 - ゲーム画面には、性能表示、画面ログ、黒帯、Editor の UI・グリッド・選択表示は写らない。Debug のグリッドは写る。
+- ImGui の `ImDrawList::AddCallback` で登録した描画コールバックの内容は写らない。撮影は最後のフレームを描き直すため、停止中に破棄されたデータをコールバックが参照するおそれがある。撮影で確認する UI は、通常の ImGui の描画命令で描く。
 - Editor のゲーム画面は、ビューポートの今の視点で写る。プレイヤーの視点を確認する場合は Debug で起動する。
 - `--window-hidden` で起動した場合や、ウィンドウを最小化した場合も使える。`--control` を付けた Engine は、最小化中も更新を続ける。
 

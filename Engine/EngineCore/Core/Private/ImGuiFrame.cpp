@@ -168,6 +168,7 @@ void DrawLastImGuiFrame(
       const int Top = ToTargetY(Command.ClipRect.y);
       const int Right = ToTargetX(Command.ClipRect.z);
       const int Bottom = ToTargetY(Command.ClipRect.w);
+      // コールバックのデータは停止中に破棄されうるうえ、描画先を変えることもあるため、再実行しない。
       if (Command.UserCallback != nullptr || Right <= Left || Bottom <= Top) continue;
       rlEnableScissorTest();
       rlScissor(Left, TargetHeight - Bottom, Right - Left, Bottom - Top);

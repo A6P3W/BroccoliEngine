@@ -5,6 +5,7 @@
 
 #include "Application.h"
 #include "BroccoliRaylib.h"
+#include "EngineDefine.h"
 #include "FrameCapture.h"
 
 namespace {
@@ -56,9 +57,17 @@ FAutomationScreenshotController::GetScreenshot(const FAutomationScreenshotQueryT
         "Each screenshot query parameter may be specified only once."
     );
   }
-  const std::string IncludeEditor = Query.IncludeEditor.value_or("false");
-  if (IncludeEditor != "true" && IncludeEditor != "false") {
+  const std::string IncludeEditorText = Query.IncludeEditor.value_or("false");
+  if (IncludeEditorText != "true" && IncludeEditorText != "false") {
     return Fail(400, EAutomationErrorCode::InvalidArgument, "includeEditor must be true or false.");
+  }
+  const bool IncludeEditor = IncludeEditorText == "true";
+  if (IncludeEditor && !IsEditor) {
+    return Fail(
+        400,
+        EAutomationErrorCode::InvalidArgument,
+        "includeEditor requires the Editor configuration. This engine has no Editor."
+    );
   }
 
   const FCaptureSlot Slot(CaptureInProgress);
@@ -69,7 +78,7 @@ FAutomationScreenshotController::GetScreenshot(const FAutomationScreenshotQueryT
         "Another screenshot is in progress. Retry after it completes."
     );
   }
-  return Capture(IncludeEditor == "true");
+  return Capture(IncludeEditor);
 }
 
 std::expected<FAutomationScreenshot, FAutomationHttpResponse>

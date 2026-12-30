@@ -226,6 +226,8 @@ def CheckNotDrawnYet(Configuration: str, OutputDirectory: Path) -> str:
   with RunEngine(
     Configuration, OutputDirectory, "--window-hidden", "--engine-update", "stopped"
   ) as Engine:
+    if Configuration != "Editor":
+      ExpectError(lambda: Engine.Client.capture_screenshot(IncludeEditor=True), 400, "no Editor")
     Reason = ExpectError(Engine.Client.capture_screenshot, 409, "No frame has been drawn yet")
     Engine.Step(1)
     # The initial Editor level is empty, so only its UI is guaranteed to be visible.

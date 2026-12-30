@@ -820,7 +820,7 @@ FFrameCaptureResult Application::CaptureEditorWindow() const {
 #else
   return CaptureError(
       EAutomationErrorCode::InvalidArgument,
-      "includeEditor requires the Editor configuration. This engine has no Editor."
+      "The Editor window can be captured only in the Editor configuration."
   );
 #endif
 }
