@@ -14,6 +14,7 @@
 #include "EditorPawn3D.h"
 #include "EditorUI.h"
 #include "FileDialog.h"
+#include "ImGuiFrame.h"
 #include "LevelSaveData.h"
 #include "Log.h"
 #include "PathResolver.h"
@@ -360,7 +361,10 @@ void EditorMode::DeleteSelectedActor() {
 void EditorMode::OnUpdate(float DeltaTime) {
   (void)DeltaTime;
   static EditorUI ui;
-  ui.UpdateAndDraw(this);
+  {
+    const FEngineImGuiScope Scope;
+    ui.UpdateAndDraw(this);
+  }
   RefreshPickingProxies();
   UpdateHoveredActor();
   DrawPickingProxies();

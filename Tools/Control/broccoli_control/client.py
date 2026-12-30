@@ -11,7 +11,7 @@ from typing import Any
 
 import httpx
 
-from .config import ControlConfig
+from .config import MAX_SCREENSHOT_BYTES, SCREENSHOT_READ_TIMEOUT_SECONDS, ControlConfig
 from .errors import (
   ControlError,
   ControlInternalError,
@@ -37,6 +37,7 @@ from .models import (
   EngineState,
   LevelList,
   RecentLogs,
+  Screenshot,
   SystemCommandList,
   SystemCommandResult,
   TransformPatch,
@@ -47,6 +48,11 @@ STATE_OPERATION = "get engine state"
 ACTORS_OPERATION = "get world actors"
 SPAWN_ACTOR_OPERATION = "spawn world actor"
 RECENT_LOGS_OPERATION = "get recent engine logs"
+SCREENSHOT_OPERATION = "capture screenshot"
+
+
+def _content_type(Response: httpx.Response) -> str:
+  return Response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
 
 
 class ControlClient:
@@ -59,16 +65,9 @@ class ControlClient:
     Transport: httpx.BaseTransport | None = None,
   ) -> None:
     Self.Config = Config
-    Timeout = httpx.Timeout(
-      connect=Config.ConnectTimeoutSeconds,
-      read=Config.ReadTimeoutSeconds,
-      write=Config.ReadTimeoutSeconds,
-      pool=Config.ConnectTimeoutSeconds,
-    )
     Self.HttpClient = httpx.Client(
       base_url=Config.BaseUrl,
-      headers={"Accept": "application/json"},
-      timeout=Timeout,
+      headers={"Accept": "application/json, image/png"},
       transport=Transport,
       trust_env=False,
     )
@@ -433,6 +432,29 @@ class ControlClient:
     )
     return RecentLogs.from_mapping(Data, Operation=RECENT_LOGS_OPERATION)
 
+  def capture_screenshot(Self, *, IncludeEditor: bool = False) -> Screenshot:
+    """Capture the game view, or the whole Editor window when IncludeEditor is true."""
+
+    if not isinstance(IncludeEditor, bool):
+      raise ValueError("IncludeEditor must be a boolean.")
+    Response = Self._request(
+      "GET",
+      "screenshot",
+      Operation=SCREENSHOT_OPERATION,
+      Params={"includeEditor": "true" if IncludeEditor else "false"},
+      MaxResponseBytes=MAX_SCREENSHOT_BYTES,
+      ReadTimeoutSeconds=max(Self.Config.ReadTimeoutSeconds, SCREENSHOT_READ_TIMEOUT_SECONDS),
+    )
+    if Response.status_code != 200:
+      Self._parse_json(Response, SCREENSHOT_OPERATION)
+    if _content_type(Response) != "image/png":
+      raise InvalidEngineResponse(
+        "The engine response Content-Type is not image/png.", Operation=SCREENSHOT_OPERATION
+      )
+    return Screenshot.from_response(
+      Response.content, Response.headers, Operation=SCREENSHOT_OPERATION
+    )
+
   def _request_object(
     Self,
     Method: str,
@@ -465,18 +487,49 @@ class ControlClient:
     JsonBody: Mapping[str, Any] | None = None,
     Params: Mapping[str, str | int] | None = None,
   ) -> Any:
+    Response = Self._request(
+      Method,
+      Path,
+      Operation=Operation,
+      JsonBody=JsonBody,
+      Params=Params,
+      MaxResponseBytes=Self.Config.MaxResponseBytes,
+      ReadTimeoutSeconds=Self.Config.ReadTimeoutSeconds,
+    )
+    return Self._parse_json(Response, Operation)
+
+  def _request(
+    Self,
+    Method: str,
+    Path: str,
+    *,
+    Operation: str,
+    JsonBody: Mapping[str, Any] | None = None,
+    Params: Mapping[str, str | int] | None = None,
+    MaxResponseBytes: int,
+    ReadTimeoutSeconds: float,
+  ) -> httpx.Response:
+    Timeout = httpx.Timeout(
+      connect=Self.Config.ConnectTimeoutSeconds,
+      read=ReadTimeoutSeconds,
+      write=Self.Config.ReadTimeoutSeconds,
+      pool=Self.Config.ConnectTimeoutSeconds,
+    )
     try:
-      with Self.HttpClient.stream(Method, Path, json=JsonBody, params=Params) as Response:
-        HttpStatus = Response.status_code
-        ContentType = Response.headers.get("content-type", "")
+      with Self.HttpClient.stream(
+        Method, Path, json=JsonBody, params=Params, timeout=Timeout
+      ) as Response:
         ResponseContent = bytearray()
         for Chunk in Response.iter_bytes():
           ResponseContent.extend(Chunk)
-          if len(ResponseContent) > Self.Config.MaxResponseBytes:
+          if len(ResponseContent) > MaxResponseBytes:
             raise InvalidEngineResponse(
               "The engine response exceeds the Control client size limit.",
               Operation=Operation,
             )
+        return httpx.Response(
+          Response.status_code, headers=Response.headers, content=bytes(ResponseContent)
+        )
     except InvalidEngineResponse:
       raise
     except httpx.TimeoutException:
@@ -493,7 +546,11 @@ class ControlClient:
       LOGGER.exception("%s failed in the HTTP client", Operation)
       raise ControlInternalError(Operation=Operation) from None
 
-    if ContentType.split(";", 1)[0].strip().lower() != "application/json":
+  @staticmethod
+  def _parse_json(Response: httpx.Response, Operation: str) -> Any:
+    HttpStatus = Response.status_code
+    ResponseContent = Response.content
+    if _content_type(Response) != "application/json":
       raise InvalidEngineResponse(
         "The engine response Content-Type is not application/json.",
         Operation=Operation,
@@ -522,7 +579,7 @@ class ControlClient:
       )
 
     if not Success:
-      Self._raise_api_error(Body, HttpStatus, Operation)
+      ControlClient._raise_api_error(Body, HttpStatus, Operation)
 
     if not 200 <= HttpStatus < 300:
       raise EngineApiError(

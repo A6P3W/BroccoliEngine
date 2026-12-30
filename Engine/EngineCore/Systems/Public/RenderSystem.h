@@ -102,6 +102,7 @@ using RenderCommand3DData = std::variant<
 struct RenderCommand3D {
   ERenderLayer3D Layer = ERenderLayer3D::World;
   RenderCommand3DData Data;
+  bool EditorOnly = false;
 };
 
 // Variant でまとめる
@@ -117,6 +118,7 @@ struct RenderCommon {
 struct RenderCommand {
   RenderCommon common;
   RenderCommandData data;
+  bool EditorOnly = false;
 };
 
 class MCamera2DComponent;
@@ -226,6 +228,8 @@ class BROCCOLI_ENGINE_API RenderSystem {
   bool IsScreenPointVisible(const FVector2D& ScreenPosition) const;
 
   void Draw();
+  /// @brief Editor専用のコマンドを除いて描画する。送信済みのコマンドは残るため、続けてDrawを呼べる。
+  void DrawGameView();
 
   void SetCameraView(MCamera2DComponent* m);
   MCamera2DComponent* GetCamera();
@@ -239,6 +243,8 @@ class BROCCOLI_ENGINE_API RenderSystem {
   std::size_t GetLastCulledCommandCount() const;
 
  private:
+  friend class FEditorRenderScope;
+
   void UpdateDrawStatistics();
   FRenderContext BuildRenderContext() const;
   bool IsCommandVisible(const RenderCommand& Command, const FRenderContext& Context) const;
@@ -248,4 +254,17 @@ class BROCCOLI_ENGINE_API RenderSystem {
   void DrawCommand(const RenderCommand& Command, const FRenderContext& Context);
 
   RenderSystemImpl* Impl = nullptr;
+};
+
+/// @brief 有効な間にRenderSystemへ送信された描画を、ゲーム画面に写さないEditor専用の描画として扱う。
+class BROCCOLI_ENGINE_API FEditorRenderScope {
+ public:
+  explicit FEditorRenderScope(bool EditorOnly);
+  ~FEditorRenderScope();
+
+  FEditorRenderScope(const FEditorRenderScope&) = delete;
+  FEditorRenderScope& operator=(const FEditorRenderScope&) = delete;
+
+ private:
+  bool Previous = false;
 };

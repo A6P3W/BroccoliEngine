@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
+import pytest
 from broccoli_build import cli, control
+from broccoli_control import Screenshot
+from broccoli_control.errors import EngineApiError
 
 
 class FakeResult:
@@ -42,6 +46,10 @@ class FakeControlClient:
   def step_engine_update(Self, Count: int) -> FakeResult:
     Self.Calls.append(("step_engine_update", (Count,), {}))
     return FakeResult({"operationId": "9", "requestedCount": Count})
+
+  def capture_screenshot(Self, *, IncludeEditor: bool) -> Screenshot:
+    Self.Calls.append(("capture_screenshot", (), {"IncludeEditor": IncludeEditor}))
+    return Screenshot(b"png", 1920, 1080, 30)
 
   def get_operation_status(Self, OperationId: str) -> FakeResult:
     Self.Calls.append(("get_operation_status", (OperationId,), {}))
@@ -259,3 +267,60 @@ def TestBuildCliForwardsControlPid() -> None:
 
   assert Arguments.pid == 12340
   assert Arguments.arguments == ["state"]
+
+
+@pytest.mark.parametrize("IncludeEditor", [False, True])
+def TestScreenshotSavesAUniqueFileByDefault(monkeypatch, tmp_path, IncludeEditor: bool) -> None:  # type: ignore[no-untyped-def]
+  monkeypatch.chdir(tmp_path)
+  Client = FakeControlClient()
+  Arguments = control.CreateParser().parse_args(
+    ["screenshot", *(["--include-editor"] if IncludeEditor else [])]
+  )
+
+  First = control.Dispatch(Client, Arguments)  # type: ignore[arg-type]
+  Second = control.Dispatch(Client, Arguments)  # type: ignore[arg-type]
+
+  FirstPath = Path(str(First["path"]))
+  assert FirstPath.is_absolute()
+  assert FirstPath.parent == (tmp_path / "Intermediate" / "Screenshots").resolve()
+  assert FirstPath.read_bytes() == b"png"
+  assert First["path"] != Second["path"]
+  assert {Key: Value for Key, Value in First.items() if Key != "path"} == {
+    "includeEditor": IncludeEditor,
+    "width": 1920,
+    "height": 1080,
+    "completedEngineUpdates": 30,
+  }
+  assert Client.Calls == [("capture_screenshot", (), {"IncludeEditor": IncludeEditor})] * 2
+
+
+def TestScreenshotWritesTheRequestedPath(monkeypatch, tmp_path) -> None:  # type: ignore[no-untyped-def]
+  monkeypatch.chdir(tmp_path)
+  Arguments = control.CreateParser().parse_args(["screenshot", "--output", "new/frame.png"])
+
+  for _ in range(2):
+    Result = control.Dispatch(FakeControlClient(), Arguments)  # type: ignore[arg-type]
+
+  assert Result["path"] == str((tmp_path / "new" / "frame.png").resolve())
+  assert (tmp_path / "new" / "frame.png").read_bytes() == b"png"
+
+
+def TestFailedScreenshotLeavesNoFile(tmp_path) -> None:  # type: ignore[no-untyped-def]
+  class FailingClient(FakeControlClient):
+    def capture_screenshot(Self, *, IncludeEditor: bool) -> Screenshot:
+      raise EngineApiError("CONFLICT", "No frame.", Operation="capture", HttpStatus=409)
+
+  Output = tmp_path / "frame.png"
+  Arguments = control.CreateParser().parse_args(["screenshot", "--output", str(Output)])
+
+  with pytest.raises(EngineApiError):
+    control.Dispatch(FailingClient(), Arguments)  # type: ignore[arg-type]
+
+  assert not Output.exists()
+
+
+def TestScreenshotReportsAnUnwritablePath(tmp_path) -> None:  # type: ignore[no-untyped-def]
+  Arguments = control.CreateParser().parse_args(["screenshot", "--output", str(tmp_path)])
+
+  with pytest.raises(ValueError, match="Could not save the screenshot"):
+    control.Dispatch(FakeControlClient(), Arguments)  # type: ignore[arg-type]

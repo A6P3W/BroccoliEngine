@@ -19,6 +19,12 @@ struct FAutomationActorQueryText {
   bool HasDuplicateParameter = false;
 };
 
+struct FAutomationScreenshotQueryText {
+  std::optional<std::string> IncludeEditor;
+  bool HasUnknownParameter = false;
+  bool HasDuplicateParameter = false;
+};
+
 struct FAutomationLogQueryText {
   std::optional<std::string> Limit;
   std::optional<std::string> Level;

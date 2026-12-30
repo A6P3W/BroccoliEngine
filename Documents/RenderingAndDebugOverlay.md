@@ -198,6 +198,25 @@ DRAW_WORLD_LOG(
 - イベント通知：`1.0f` 以上
 - 長時間表示：更新頻度と重複Keyを考慮する
 
+### 7.4 Editorと診断表示をゲーム画面から除く
+
+Controlの`screenshot`は、ゲームの描画だけを写します（[使い方](AutoControlCli.md#画面を画像で保存する)）。Editorや診断表示を追加するときは、次の区間で囲み、ゲームの描画と区別します。
+
+| 追加するもの | 方法 |
+|---|---|
+| ImGuiで描くEditorのUI、診断表示 | `FEngineImGuiScope`（`ImGuiFrame.h`）の区間で描く |
+| `RenderSystem`へ送るEditor専用の描画 | `bEditorActor`をtrueにしたActorから送る。それ以外は`FEditorRenderScope`（`RenderSystem.h`）の区間で送る |
+
+```cpp
+{
+  const FEngineImGuiScope Scope;
+  ImGui::Begin("Engine Diagnostics");
+  ImGui::End();
+}
+```
+
+区間の外で描いたものは、ゲームの描画として画像に写ります。ゲームのコードで区間を使う必要はありません。
+
 ## 8. Releaseビルド時の動作
 
 `_RELEASE` が定義されたビルドでは、デバッグ描画マクロは空処理へ展開されます。

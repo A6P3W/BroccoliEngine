@@ -52,6 +52,12 @@ class BROCCOLI_ENGINE_API FEngineUpdateControl {
   /// @brief ステップ実行時および停止からの再開直後に使用する固定DeltaTime（秒）を返す。
   float GetStepDeltaTime() const { return StepDeltaTime; }
 
+  /// @brief 正常完了したEngineUpdateの通算回数を返す。
+  uint64_t GetCompletedUpdates() const { return CompletedUpdates; }
+
+  /// @brief 成功したシーン（レベル）切替の通算回数を返す。
+  uint64_t GetSceneGeneration() const { return SceneGeneration; }
+
   /// @brief 停止状態から再開した直後の経過時間リセット要求を取り出し、フラグを消費する。
   /// @return 再開直後の最初のフレームであり、固定DeltaTimeを使うべき場合はtrue
   bool TakeTimeReset();

@@ -10,6 +10,7 @@ import os
 import sys
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -433,6 +434,30 @@ def CreateParser() -> argparse.ArgumentParser:
   OperationParser.add_argument("OperationId", help="Operation ID returned when the command was accepted")
   AddWaitOptions(OperationParser)
 
+  ScreenshotParser = Commands.add_parser(
+    "screenshot",
+    help="Save the last drawn frame as a PNG",
+    description=(
+      "Save the last drawn frame as a PNG and print its path. "
+      "The image contains only the game view (1920x1080) unless --include-editor is set."
+    ),
+  )
+  ScreenshotParser.add_argument(
+    "--include-editor",
+    dest="IncludeEditor",
+    action="store_true",
+    help="Capture the whole Editor window including its UI (Editor configuration only)",
+  )
+  ScreenshotParser.add_argument(
+    "--output",
+    dest="Output",
+    type=Path,
+    help=(
+      "PNG path, overwritten if it exists; relative paths start at the repository root "
+      "(default: a new file in Intermediate/Screenshots)"
+    ),
+  )
+
   LogsParser = Commands.add_parser(
     "logs",
     help="Get recent in-memory engine logs",
@@ -448,6 +473,33 @@ def CreateParser() -> argparse.ArgumentParser:
     "--after-sequence", type=int, help="Return entries logged after this sequence number"
   )
   return Parser
+
+
+def SaveScreenshot(
+  Client: ControlClient, IncludeEditor: bool, Output: Path | None
+) -> dict[str, object]:
+  """Capture one screenshot and write it only after the capture succeeded."""
+
+  Captured = Client.capture_screenshot(IncludeEditor=IncludeEditor)
+  Destination = Output
+  if Destination is None:
+    Content = "editor" if IncludeEditor else "game"
+    Timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    Destination = Path("Intermediate") / "Screenshots" / f"{Timestamp}-{Content}.png"
+  Destination = Destination.resolve()
+  try:
+    Destination.parent.mkdir(parents=True, exist_ok=True)
+    with Destination.open("xb" if Output is None else "wb") as File:
+      File.write(Captured.Png)
+  except OSError as Error:
+    raise ValueError(f"Could not save the screenshot to '{Destination}': {Error}") from Error
+  return {
+    "path": str(Destination),
+    "includeEditor": IncludeEditor,
+    "width": Captured.Width,
+    "height": Captured.Height,
+    "completedEngineUpdates": Captured.CompletedEngineUpdates,
+  }
 
 
 def Dispatch(Client: ControlClient, Arguments: argparse.Namespace) -> Mapping[str, Any]:
@@ -520,6 +572,7 @@ def Dispatch(Client: ControlClient, Arguments: argparse.Namespace) -> Mapping[st
     "system-call": lambda: Client.execute_system_command(
       Arguments.command_name, Arguments=Arguments.arguments
     ).to_dict(),
+    "screenshot": lambda: SaveScreenshot(Client, Arguments.IncludeEditor, Arguments.Output),
     "logs": lambda: Client.get_recent_logs(
       Limit=Arguments.limit,
       Level=Arguments.level,

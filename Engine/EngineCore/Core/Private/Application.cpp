@@ -24,7 +24,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <stdexcept>
 #include <string>
@@ -40,6 +42,7 @@
 #include "EngineDefine.h"
 #include "GamePadDevice.h"
 #include "HttpManager.h"
+#include "ImGuiFrame.h"
 #include "InputManager.h"
 #include "KeyboardDevice.h"
 #include "Log.h"
@@ -167,6 +170,74 @@ bool HasCommandLineArgument(const std::wstring& Argument) {
 }
 
 RenderTexture2D* AsRenderTexture(void* Buffer) { return static_cast<RenderTexture2D*>(Buffer); }
+
+void ReleaseRenderTexture(void*& Buffer) {
+  if (Buffer == nullptr) return;
+  RenderTexture2D* RenderTexture = AsRenderTexture(Buffer);
+  UnloadRenderTexture(*RenderTexture);
+  delete RenderTexture;
+  Buffer = nullptr;
+}
+
+constexpr int64_t MaxCapturePixels = 3840LL * 2160;
+
+struct FVirtualScreenPlacement {
+  float Scale = 1.0f;
+  float OffsetX = 0.0f;
+  float OffsetY = 0.0f;
+};
+
+FVirtualScreenPlacement FitVirtualScreen(int WindowWidth, int WindowHeight) {
+  const float Scale = (std::min)(static_cast<float>(WindowWidth) / VirtualWidth,
+                                 static_cast<float>(WindowHeight) / VirtualHeight);
+  return {
+      Scale,
+      (WindowWidth - VirtualWidth * Scale) * 0.5f,
+      (WindowHeight - VirtualHeight * Scale) * 0.5f,
+  };
+}
+
+void BeginGameBlendMode() {
+  rlSetBlendFactorsSeparate(
+      RL_SRC_ALPHA, RL_ONE_MINUS_SRC_ALPHA, RL_ONE, RL_ONE_MINUS_SRC_ALPHA, RL_FUNC_ADD, RL_FUNC_ADD
+  );
+  BeginBlendMode(BLEND_CUSTOM_SEPARATE);
+}
+
+std::unexpected<FFrameCaptureError> CaptureError(EAutomationErrorCode Code, std::string Message) {
+  return std::unexpected(FFrameCaptureError{Code, std::move(Message)});
+}
+
+FFrameCaptureResult ComposeCapture(int Width, int Height, const std::function<void()>& Compose) {
+  const RenderTexture2D Target = LoadRenderTexture(Width, Height);
+  if (!IsRenderTextureValid(Target) || !rlFramebufferComplete(Target.id)) {
+    UnloadRenderTexture(Target);
+    return CaptureError(
+        EAutomationErrorCode::InternalError, "The screenshot render target could not be allocated."
+    );
+  }
+  BeginTextureMode(Target);
+  ClearBackground(BLACK);
+  Compose();
+  EndTextureMode();
+
+  Image Readback = LoadImageFromTexture(Target.texture);
+  UnloadRenderTexture(Target);
+  if (Readback.data == nullptr) {
+    return CaptureError(
+        EAutomationErrorCode::InternalError, "The rendered frame could not be read back."
+    );
+  }
+  ImageFlipVertical(&Readback);
+  const auto* Pixels = static_cast<const uint8_t*>(Readback.data);
+  FCapturedFrame Frame{
+      .Width = Width,
+      .Height = Height,
+      .Pixels = {Pixels, Pixels + static_cast<size_t>(Width) * Height * 4},
+  };
+  UnloadImage(Readback);
+  return Frame;
+}
 }  // namespace
 
 void Application::SetGameSetupCallback(void (*Callback)()) { GameSetupCallback = Callback; }
@@ -200,11 +271,9 @@ void Application::Shutdown() {
     M_LOG(Log, "Application ImGui shutdown completed.");
   }
 
+  ReleaseRenderTexture(EditorGameViewBuffer);
   if (OffscreenBuffer != nullptr) {
-    RenderTexture2D* Buffer = AsRenderTexture(OffscreenBuffer);
-    UnloadRenderTexture(*Buffer);
-    delete Buffer;
-    OffscreenBuffer = nullptr;
+    ReleaseRenderTexture(OffscreenBuffer);
     M_LOG(Log, "Application offscreen buffer released.");
   }
 
@@ -231,6 +300,17 @@ void Application::InitializeAutomation() {
   FAutomationConfig Config;
   Config.Enabled = HasCommandLineArgument(L"--control");
   if (!AutomationSubsystem->Initialize(Config)) AutomationSubsystem.reset();
+  if (!AutomationSubsystem || !Config.Enabled) return;
+
+  // raylibは最小化中にOSイベントを待って止まるため、Controlが応答できなくなる。
+  SetWindowState(FLAG_WINDOW_ALWAYS_RUN);
+  if (IsEditor) {
+    EditorGameViewBuffer = new RenderTexture2D(LoadRenderTexture(VirtualWidth, VirtualHeight));
+    if (!IsRenderTextureValid(*AsRenderTexture(EditorGameViewBuffer))) {
+      M_LOG(Error, "raylib LoadRenderTexture failed for the Editor game view.");
+      ReleaseRenderTexture(EditorGameViewBuffer);
+    }
+  }
 }
 
 bool Application::InitOffscreenBuffer(int Width, int Height) {
@@ -251,11 +331,7 @@ bool Application::InitOffscreenBuffer(int Width, int Height) {
   }
   SetTextureFilter(Buffer->texture, TEXTURE_FILTER_BILINEAR);
 
-  if (OffscreenBuffer != nullptr) {
-    RenderTexture2D* ExistingBuffer = AsRenderTexture(OffscreenBuffer);
-    UnloadRenderTexture(*ExistingBuffer);
-    delete ExistingBuffer;
-  }
+  ReleaseRenderTexture(OffscreenBuffer);
   OffscreenBuffer = Buffer;
   RenderSystem::GetInstance().SetRenderTargetSize(Width, Height);
   return true;
@@ -408,6 +484,10 @@ void Application::ControlUpdate() {
   if (AutomationSubsystem) AutomationSubsystem->Update();
 }
 
+void Application::CaptureUpdate() {
+  if (AutomationSubsystem) AutomationSubsystem->UpdateCaptures();
+}
+
 bool Application::ProcessSceneChanges() {
   auto& Manager = SceneManager::GetInstance();
   UpdateControl.FailSupersededLevel(Manager.GetPendingRequestId());
@@ -450,6 +530,7 @@ void Application::Tick(float FrameDeltaTime, bool ProcessInput, bool CompleteFra
   TickInProgress = true;
   if (!UpdateControl.BeginUpdate()) {
     ControlUpdate();
+    CaptureUpdate();
     // リサイズ中に呼ばれ、多重ループになることを防ぐ。
     if (CompleteFrame) {
       TickInProgress = false;
@@ -566,12 +647,16 @@ bool Application::Draw(bool CompleteFrame) {
 
   BeginTextureMode(*Buffer);
   ClearBackground(BLANK);
-  rlSetBlendFactorsSeparate(
-      RL_SRC_ALPHA, RL_ONE_MINUS_SRC_ALPHA, RL_ONE, RL_ONE_MINUS_SRC_ALPHA, RL_FUNC_ADD, RL_FUNC_ADD
-  );
-  BeginBlendMode(BLEND_CUSTOM_SEPARATE);
+  BeginGameBlendMode();
   if (World* CurrentScene = SceneManager::GetInstance().GetCurrentScene()) {
     CurrentScene->Draw();
+  }
+  if (EditorGameViewBuffer != nullptr) {
+    EndBlendMode();
+    EndTextureMode();
+    DrawEditorGameView();
+    BeginTextureMode(*Buffer);
+    BeginGameBlendMode();
   }
   RenderSystem::GetInstance().Draw();
   EndBlendMode();
@@ -581,13 +666,7 @@ bool Application::Draw(bool CompleteFrame) {
   ClearBackground(BLACK);
 
   if (!IsEditor) {
-    const int ScreenWidth = GetScreenWidth();
-    const int ScreenHeight = GetScreenHeight();
-    const float ScaleX = static_cast<float>(ScreenWidth) / VirtualWidth;
-    const float ScaleY = static_cast<float>(ScreenHeight) / VirtualHeight;
-    const float Scale = (std::min)(ScaleX, ScaleY);
-    const float DrawWidth = VirtualWidth * Scale;
-    const float DrawHeight = VirtualHeight * Scale;
+    const FVirtualScreenPlacement Placement = FitVirtualScreen(GetScreenWidth(), GetScreenHeight());
     const Rectangle Source = {
         0.0f,
         0.0f,
@@ -595,20 +674,23 @@ bool Application::Draw(bool CompleteFrame) {
         -static_cast<float>(VirtualHeight),
     };
     const Rectangle Destination = {
-        (ScreenWidth - DrawWidth) * 0.5f,
-        (ScreenHeight - DrawHeight) * 0.5f,
-        DrawWidth,
-        DrawHeight,
+        Placement.OffsetX,
+        Placement.OffsetY,
+        VirtualWidth * Placement.Scale,
+        VirtualHeight * Placement.Scale,
     };
     BeginBlendMode(BLEND_ALPHA_PREMULTIPLY);
     DrawTexturePro(Buffer->texture, Source, Destination, {0.0f, 0.0f}, 0.0f, WHITE);
     EndBlendMode();
   }
 
+  {
+    const FEngineImGuiScope Scope;
 #if !defined(_RELEASE)
-  DebugOverlayManager::GetInstance().Draw();
-  PerformanceOverlayManager::GetInstance().Draw();
+    DebugOverlayManager::GetInstance().Draw();
+    PerformanceOverlayManager::GetInstance().Draw();
 #endif
+  }
   if (ImGuiInitialized) rlImGuiEnd();
 #if !defined(_RELEASE)
   auto& PerformanceOverlay = PerformanceOverlayManager::GetInstance();
@@ -622,6 +704,8 @@ bool Application::Draw(bool CompleteFrame) {
   PerformanceOverlay.CommitFrame(TargetFps);
   PerformanceOverlay.Update(DeltaTime);
 #endif
+  DrawnSceneGeneration = UpdateControl.GetSceneGeneration();
+  CaptureUpdate();
   if (CompleteFrame) {
     // The update, render, ImGui and performance frame are closed. Windows may enter a
     // modal resize loop here; allow its timer to start another complete controlled tick.
@@ -633,6 +717,112 @@ bool Application::Draw(bool CompleteFrame) {
     SwapScreenBuffer();
   }
   return true;
+}
+
+void Application::DrawEditorGameView() {
+  auto& Renderer = RenderSystem::GetInstance();
+  const FVector2D EditorViewportSize = Renderer.GetRenderTargetSize();
+  BeginTextureMode(*AsRenderTexture(EditorGameViewBuffer));
+  ClearBackground(BLANK);
+  BeginGameBlendMode();
+  Renderer.SetRenderTargetSize(VirtualWidth, VirtualHeight);
+  Renderer.DrawGameView();
+  Renderer.SetRenderTargetSize(
+      static_cast<int>(EditorViewportSize.X), static_cast<int>(EditorViewportSize.Y)
+  );
+  EndBlendMode();
+  EndTextureMode();
+}
+
+FFrameCaptureResult Application::CaptureFrame(bool IncludeEditor) {
+  if (CurrentApplication == nullptr) {
+    return CaptureError(EAutomationErrorCode::EngineShuttingDown, "The engine is not running.");
+  }
+  return CurrentApplication->CaptureLastFrame(IncludeEditor);
+}
+
+FFrameCaptureResult Application::CaptureLastFrame(bool IncludeEditor) const {
+  if (SceneManager::GetInstance().GetCurrentScene() == nullptr) {
+    return CaptureError(EAutomationErrorCode::WorldNotAvailable, "No active world is available.");
+  }
+  if (!DrawnSceneGeneration) {
+    return CaptureError(
+        EAutomationErrorCode::Conflict,
+        "No frame has been drawn yet. Run at least one engine update first."
+    );
+  }
+  if (*DrawnSceneGeneration != UpdateControl.GetSceneGeneration()) {
+    return CaptureError(
+        EAutomationErrorCode::Conflict,
+        "No frame has been drawn since the level changed. Run at least one engine update first."
+    );
+  }
+  rlDrawRenderBatchActive();
+  FFrameCaptureResult Frame = IncludeEditor ? CaptureEditorWindow() : CaptureGameView();
+  if (Frame) Frame->CompletedEngineUpdates = UpdateControl.GetCompletedUpdates();
+  return Frame;
+}
+
+FFrameCaptureResult Application::CaptureGameView() const {
+  const RenderTexture2D* Game = AsRenderTexture(IsEditor ? EditorGameViewBuffer : OffscreenBuffer);
+  if (Game == nullptr) {
+    return CaptureError(EAutomationErrorCode::InternalError, "The game view is not available.");
+  }
+  return ComposeCapture(VirtualWidth, VirtualHeight, [Game]() {
+    BeginBlendMode(BLEND_ALPHA_PREMULTIPLY);
+    DrawTextureRec(
+        Game->texture,
+        {0.0f, 0.0f, static_cast<float>(VirtualWidth), -static_cast<float>(VirtualHeight)},
+        {0.0f, 0.0f},
+        WHITE
+    );
+    EndBlendMode();
+    const FImGuiFrameSize Window = GetLastImGuiFrameSize();
+    if (Window.Width <= 0 || Window.Height <= 0) return;
+    const FVirtualScreenPlacement Placement = FitVirtualScreen(Window.Width, Window.Height);
+    DrawLastImGuiFrame(
+        EImGuiFrameContent::GameOnly,
+        {Placement.Scale, Placement.OffsetX, Placement.OffsetY},
+        VirtualHeight
+    );
+  });
+}
+
+FFrameCaptureResult Application::CaptureEditorWindow() const {
+#ifdef _EDITOR
+  const World* CurrentScene = SceneManager::GetInstance().GetCurrentScene();
+  if (dynamic_cast<const EditorMode*>(CurrentScene->GetGameMode()) == nullptr) {
+    return CaptureError(
+        EAutomationErrorCode::Conflict,
+        "The Editor UI is not shown because the current level replaced the Editor game mode."
+    );
+  }
+  // 停止中にウィンドウの大きさが変わっても、描いたときの寸法で全体を返す。
+  const FImGuiFrameSize Window = GetLastImGuiFrameSize();
+  if (Window.Width <= 0 || Window.Height <= 0) {
+    return CaptureError(EAutomationErrorCode::Conflict, "The Editor window has no drawn content.");
+  }
+  if (static_cast<int64_t>(Window.Width) * Window.Height > MaxCapturePixels) {
+    return CaptureError(
+        EAutomationErrorCode::Conflict,
+        std::format(
+            "The Editor window is {}x{}, which exceeds the screenshot limit of {} pixels. "
+            "Make the window smaller.",
+            Window.Width,
+            Window.Height,
+            MaxCapturePixels
+        )
+    );
+  }
+  return ComposeCapture(Window.Width, Window.Height, [Window]() {
+    DrawLastImGuiFrame(EImGuiFrameContent::All, {}, Window.Height);
+  });
+#else
+  return CaptureError(
+      EAutomationErrorCode::InvalidArgument,
+      "The Editor window can be captured only in the Editor configuration."
+  );
+#endif
 }
 
 void* Application::GetImGuiContext() { return static_cast<void*>(ImGui::GetCurrentContext()); }
