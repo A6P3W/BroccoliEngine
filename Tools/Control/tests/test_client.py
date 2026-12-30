@@ -395,3 +395,87 @@ def test_invoke_component_method_uses_component_route_and_envelope() -> None:
 
   assert Result["methodName"] == "set_active"
   assert Result["result"] == {"success": True}
+
+
+PNG_DATA = b"\x89PNG\r\n\x1a\nimage"
+
+
+def png_response(Content: bytes = PNG_DATA, **Headers: str) -> httpx.Response:
+  return httpx.Response(
+    200,
+    content=Content,
+    headers={
+      "Content-Type": "image/png",
+      "X-Broccoli-Width": "1920",
+      "X-Broccoli-Height": "1080",
+      "X-Broccoli-Completed-Engine-Updates": "30",
+      **Headers,
+    },
+  )
+
+
+def capture_screenshot(Handler: Callable[[httpx.Request], httpx.Response], **Arguments: bool):
+  with ControlClient(ControlConfig(), Transport=httpx.MockTransport(Handler)) as Client:
+    return Client.capture_screenshot(**Arguments)
+
+
+@pytest.mark.parametrize(
+  ("Arguments", "Expected"),
+  [({}, "false"), ({"IncludeEditor": False}, "false"), ({"IncludeEditor": True}, "true")],
+)
+def test_screenshot_returns_png_and_frame_information(
+  Arguments: dict[str, bool], Expected: str
+) -> None:
+  Requests: list[httpx.Request] = []
+
+  def handler(Request: httpx.Request) -> httpx.Response:
+    Requests.append(Request)
+    return png_response()
+
+  Result = capture_screenshot(handler, **Arguments)
+
+  assert str(Requests[0].url) == (
+    f"http://127.0.0.1:39100/api/v1/screenshot?includeEditor={Expected}"
+  )
+  assert Result.Png == PNG_DATA
+  assert (Result.Width, Result.Height, Result.CompletedEngineUpdates) == (1920, 1080, 30)
+
+
+def test_screenshot_accepts_images_above_the_json_limit() -> None:
+  Content = PNG_DATA + bytes(ControlConfig().MaxResponseBytes)
+
+  assert capture_screenshot(lambda _: png_response(Content)).Png == Content
+
+
+def test_screenshot_rejects_images_above_the_png_limit() -> None:
+  Content = PNG_DATA + bytes(32 * 1024 * 1024)
+
+  with pytest.raises(InvalidEngineResponse, match="size limit"):
+    capture_screenshot(lambda _: png_response(Content))
+
+
+@pytest.mark.parametrize(
+  ("Status", "Code"),
+  [(400, "INVALID_ARGUMENT"), (409, "CONFLICT"), (500, "INTERNAL_ERROR")],
+)
+def test_screenshot_failure_preserves_the_engine_reason(Status: int, Code: str) -> None:
+  Body = {"success": False, "error": {"code": Code, "message": "The reason."}}
+
+  with pytest.raises(EngineApiError, match="The reason.") as Raised:
+    capture_screenshot(lambda _: json_response(Status, Body))
+
+  assert (Raised.value.Code, Raised.value.HttpStatus) == (Code, Status)
+
+
+@pytest.mark.parametrize(
+  "Response",
+  [
+    png_response(b""),
+    png_response(b"not a png"),
+    png_response(**{"X-Broccoli-Width": "wide"}),
+    json_response(200, {"success": True, "data": {}}),
+  ],
+)
+def test_screenshot_rejects_invalid_success_responses(Response: httpx.Response) -> None:
+  with pytest.raises(InvalidEngineResponse):
+    capture_screenshot(lambda _: Response)

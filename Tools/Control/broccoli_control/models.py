@@ -11,6 +11,7 @@ from typing import Any
 from .errors import InvalidEngineResponse
 
 MAX_ACTOR_ID = (1 << 64) - 1
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 LOG_LEVELS = frozenset({"debug", "log", "info", "warning", "error"})
 AUTOMATION_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,127}$")
 
@@ -1363,3 +1364,32 @@ class EngineOperation:
       "endUpdate": Self.EndUpdate,
       "reason": Self.Reason,
     }
+
+
+@dataclass(frozen=True, slots=True)
+class Screenshot:
+  """A PNG of the last frame drawn by the engine."""
+
+  Png: bytes
+  Width: int
+  Height: int
+  CompletedEngineUpdates: int
+
+  @classmethod
+  def from_response(Class, Png: bytes, Headers: Mapping[str, str], *, Operation: str) -> Screenshot:
+    if not Png.startswith(PNG_SIGNATURE):
+      raise InvalidEngineResponse("The screenshot is not a PNG image.", Operation=Operation)
+    Values: list[int] = []
+    for Name in (
+      "x-broccoli-width",
+      "x-broccoli-height",
+      "x-broccoli-completed-engine-updates",
+    ):
+      Value = Headers.get(Name, "")
+      if not (Value.isascii() and Value.isdigit()):
+        raise InvalidEngineResponse(
+          f"The screenshot response header '{Name}' must be an unsigned integer.",
+          Operation=Operation,
+        )
+      Values.append(int(Value))
+    return Class(Png, *Values)
