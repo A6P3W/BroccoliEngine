@@ -1,6 +1,6 @@
 # Control からゲームの入力を送る計画
 
-作成日: 2026-12-31 ／ 状態: **進行中** ／ 関連 Issue: #197
+作成日: 2026-12-31 ／ 状態: **完了（アーカイブ済み）** ／ 関連 Issue: #197
 
 使い方と仕様の正本は `Documents/AutoControlCli.md`。
 
@@ -57,9 +57,9 @@ AI は状態の取得、停止とステップ実行、撮影ができるが、�
 
 ## 3. タスク
 
-- [ ] T1. 予定と状態の持ち主 `FControlInput` と単体テスト
-- [ ] T2. 3 装置と更新への差し込み（リサイズ中の更新、レベル切替を含む）
-- [ ] T3. system command、`state` の `input`、Editor の扱い
-- [ ] T4. Python クライアント、CLI、CI のテスト
-- [ ] T5. 実機テスト（`Tools/Control/tests/live_engine_input.py`）
-- [ ] T6. 使い方を `Documents/AutoControlCli.md` へ反映
+- [x] T1. 予定と状態の持ち主 `FControlInput` と単体テスト
+- [x] T2. 3 装置と更新への差し込み（リサイズ中の更新、レベル切替を含む）
+- [x] T3. system command、`state` の `input`、Editor の扱い
+- [x] T4. Python クライアント、CLI、CI のテスト
+- [x] T5. 実機テスト（`Tools/Control/tests/live_engine_input.py`）
+- [x] T6. 使い方を `Documents/AutoControlCli.md` へ反映し、Archive へ移す

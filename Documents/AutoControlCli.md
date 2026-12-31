@@ -102,6 +102,117 @@ uv run --project Tools/Control --frozen --with pillow python Tools/Control/tests
 uv run --project Tools/Control --frozen --with pillow python Tools/Control/tests/live_engine_screenshot.py Editor
 ```
 
+## ゲームに入力を送る
+
+`send-input` は、キーボード、マウス、ゲームパッドの入力をゲームに送る。送った入力は、人が操作したときと同じ割り当てと判定（押した瞬間・押し続け・離した瞬間）を通る。
+
+```powershell
+broccoli.bat control stop-engine-update --wait
+broccoli.bat control send-input "W:30" "Space:1@10"
+broccoli.bat control step-engine-update 31 --wait
+```
+
+```json
+{"updatesUntilIdle":31,"continued":[]}
+```
+
+この例は、次の更新から W を 30 更新押し、10 更新後に Space を 1 更新だけ押す。書き方は `名前[=値][:更新数][@開始までの更新数]` で、更新数の既定は 1、開始の既定は 0。
+
+- 長さの単位は秒ではなく更新数。1 つの予定は 1800 更新、1024 項目まで。期限なしで押し続けることはできない。
+- 離した瞬間は、押し終わった次の更新で届く。30 更新押す場合、全部離れるまでに 31 更新かかる。応答の `updatesUntilIdle` がその数を示す。
+- 新しい予定は、残りの予定を置き換える。続けて押す入力は、新しい予定にも書く。前から離さずに続く入力は、応答の `continued` に入る。続けて 2 回押す場合は、`"Space:1" "Space:1@2"` のように 1 つの予定で送る。
+- 入力を 1 つも書かずに `send-input` を実行すると、押しているものを全部離し、Control の操作を続ける。
+- 同じコマンドは、更新を止めずに動かしているゲームにも使える。
+- ウィンドウの非表示、最小化、非フォーカスでも届く。
+
+### 使える入力
+
+| 入力 | 名前 | 値 |
+| :--- | :--- | :--- |
+| キー | `A`〜`Z`、`Zero`〜`Nine`、`Up`、`Down`、`Left`、`Right`、`Space`、`Enter`、`Escape`、`Backspace`、`Delete`、`LeftShift`、`RightShift`、`LeftControl`、`RightControl` | なし |
+| マウスのボタン | `MouseLeft`、`MouseRight`、`MouseMiddle` | なし |
+| マウスの位置 | `MousePosition` | `x,y`。`screenshot` のゲーム画面と同じ座標（0〜1919、0〜1079） |
+| ホイール | `MouseWheel` | 数値。1 段が 1 |
+| パッドのボタン | `GamepadSouth`、`GamepadEast`、`GamepadWest`、`GamepadNorth`、`GamepadStart`、`GamepadBack`、`GamepadDPadUp`、`GamepadDPadDown`、`GamepadDPadLeft`、`GamepadDPadRight`、`GamepadLeftBumper`、`GamepadRightBumper`、`GamepadLeftStick`、`GamepadRightStick` | なし |
+| パッドのスティック | `GamepadLeftX`、`GamepadLeftY`、`GamepadRightX`、`GamepadRightY` | -1〜1。実機と同じく、0.2 未満の傾きは 0 になる |
+| パッドのトリガー | `GamepadLeftTrigger`、`GamepadRightTrigger` | 0〜1 |
+
+`MousePosition` と `MouseWheel` は 1 更新だけの指定なので、更新数を付けられない。位置は次に指定するまで残る。ドラッグは、位置を複数並べる。
+
+```powershell
+broccoli.bat control send-input "MouseLeft:3" "MousePosition=740,320" "MousePosition=770,350@1" "MousePosition=800,380@2"
+broccoli.bat control send-input "GamepadLeftX=0.8:30" "GamepadSouth:1@5"
+```
+
+レベルを開いた直後や、ゲームが操作する Actor を替えた直後の 1 更新では、割り当てた操作が呼ばれない。先に 1 更新進めるか、開始を `@1` 以降にする。
+
+### 人の入力との切り替え
+
+`send-input` を受け付けると、人のキーボード、マウス、ゲームパッドはゲームに届かなくなる。次のどちらかで人に戻る。
+
+- `release-input` を実行する。
+- 更新を止めずに動かしている間に、予定が終わってから 1800 更新（60 FPS で 30 秒）たつ。停止中とステップ実行の更新は数えない。
+
+```powershell
+broccoli.bat control release-input
+```
+
+- 切り替えるときに何か押されていれば、先に 1 更新かけて全部離す。その分だけ `updatesUntilIdle` が増える。
+- Control の操作は、マウス位置が画面中央 (960, 540) の状態から始まる。
+- レベルを切り替えると、残りの予定を捨てて全部離す。Control の操作は続く。
+- ゲームが ImGui で描くボタンと Editor のパネルには `send-input` は届かず、いつでも人が操作できる。
+
+今の状態は `state` の `input` で確かめる。
+
+```json
+{"owner":"control","startedUpdate":1201,"remainingUpdates":21,"pressed":["W"]}
+```
+
+| 項目 | 内容 |
+| :--- | :--- |
+| `owner` | `human`（人）、`control`（Control）、`releasing`（次の更新で離して人に戻る） |
+| `startedUpdate` | 最後に送った予定を使い始めた更新の番号。まだ使っていなければ `null` |
+| `remainingUpdates` | 全部離れるまでの残りの更新数 |
+| `pressed` | Control が押している入力 |
+
+応答を受け取れなかった場合は、送り直す前に `state` で受け付け済みかを確かめる。クライアントは自動で再送しない。レベルの切り替えで予定が捨てられたかは、`state` の `sceneGeneration` が増えたかで分かる。
+
+Python からは次のように使う。
+
+```python
+from broccoli_control import ControlClient, ControlConfig
+
+with ControlClient(ControlConfig(Port=39100)) as Client:
+  Accepted = Client.send_input(
+    [
+      {"input": "W", "updates": 30},
+      {"input": "Space", "at": 10},
+      {"input": "MousePosition", "x": 960, "y": 540},
+      {"input": "GamepadLeftX", "value": 0.8, "updates": 30},
+    ]
+  )
+  # Accepted.UpdatesUntilIdle, Accepted.Continued
+  Client.release_input()
+```
+
+HTTP API では、system command の `send_input`（引数は `{"inputs": [...]}`）と `release_input` を使う。
+
+| 状態コード | 原因 | 対処 |
+| :--- | :--- | :--- |
+| 400 | 知らない名前、範囲外の値、同じ入力の重なり、同じボタンを離す間がない。1 項目でも不正なら全体を受け付けない | エラーの理由と、名前の一覧に従って直す |
+| 409 | ステップ実行中 | 完了を待つか、`stop-engine-update` で打ち切ってから送る |
+| 409 | Editor の編集画面を表示している | `open_level_by_path` などでゲームのレベルを開く |
+
+Editor でゲームのレベルを開いた場合、ウィンドウにはゲーム画面が出ない。様子は `screenshot` で確かめる。
+
+入力機能を変更した場合は、Debug をビルドしてから単体テストを、対象の構成をビルドしてから実機テストを実行する。
+
+```powershell
+pwsh -NoProfile -File Tests/ControlInput/Run-ControlInputTests.ps1
+uv run --project Tools/Control --frozen --with pillow python Tools/Control/tests/live_engine_input.py Debug
+uv run --project Tools/Control --frozen --with pillow python Tools/Control/tests/live_engine_input.py Editor
+```
+
 ## コマンドの一覧
 
 詳細は以下を使用。
