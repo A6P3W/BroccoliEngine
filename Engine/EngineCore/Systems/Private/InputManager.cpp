@@ -1,8 +1,13 @@
 #include "InputManager.h"
 
+#include <algorithm>
+
+#include "ControlInput.h"
+
 struct InputManager::Impl {
   std::vector<std::unique_ptr<InputDevice>> Devices;
   EInputDeviceType LastInputDevice = EInputDeviceType::None;
+  FControlInput ControlInput;
 };
 
 InputManager& InputManager::GetInstance() {
@@ -27,14 +32,26 @@ std::vector<InputDevice*> InputManager::GetDevices() const {
   return Result;
 }
 
-void InputManager::Update() {
+void InputManager::Update(const FInputUpdateContext& Context) {
+  const FInputState* ControlState = ImplPtr->ControlInput.Advance(Context);
+  if (ControlState == nullptr && !Context.CanReadPhysicalInput) return;
   for (auto& Device : ImplPtr->Devices) {
-    Device->Update();
+    if (ControlState != nullptr) {
+      Device->UpdateFromControl(*ControlState);
+    } else {
+      Device->Update();
+    }
     if (Device->HasInputThisFrame()) {
       ImplPtr->LastInputDevice = Device->GetDeviceType();
     }
   }
 }
+
+bool InputManager::IsHoldingInput() const {
+  return std::ranges::any_of(ImplPtr->Devices, &InputDevice::IsHoldingInput);
+}
+
+FControlInput& InputManager::GetControlInput() { return ImplPtr->ControlInput; }
 
 EInputDeviceType InputManager::GetLastInputDevice() const { return ImplPtr->LastInputDevice; }
 

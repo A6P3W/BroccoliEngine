@@ -1,9 +1,11 @@
 #include "KeyboardDevice.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 
 #include "BroccoliRaylib.h"
+#include "InputState.h"
 
 namespace {
 constexpr std::size_t KeyCount = static_cast<std::size_t>(EKey::Count);
@@ -82,6 +84,13 @@ void KeyboardDevice::Update() {
     ImplPtr->Keys[Index] = IsKeyDown(ToRaylibKey(static_cast<EKey>(Index)));
   }
 }
+
+void KeyboardDevice::UpdateFromControl(const FInputState& State) {
+  ImplPtr->PreviousKeys = ImplPtr->Keys;
+  ImplPtr->Keys = State.Keys;
+}
+
+bool KeyboardDevice::IsHoldingInput() const { return std::ranges::contains(ImplPtr->Keys, true); }
 
 bool KeyboardDevice::HasInputThisFrame() const {
   for (std::size_t Index = 0; Index < KeyCount; ++Index) {

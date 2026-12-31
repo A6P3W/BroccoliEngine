@@ -5,7 +5,9 @@
 #include "BroccoliEngineAPI.h"
 #include "InputDevice.h"
 
+class FControlInput;
 class KeyboardDevice;
+struct FInputUpdateContext;
 class BROCCOLI_ENGINE_API InputManager {
  private:
   InputManager();
@@ -26,7 +28,11 @@ class BROCCOLI_ENGINE_API InputManager {
     return nullptr;
   }
 
-  void Update();
+  /// @brief 入力デバイスを1更新分進める。Controlの操作中は、人の入力の代わりに送られた予定を使う。
+  void Update(const FInputUpdateContext& Context);
+  /// @brief いずれかのデバイスに、押されたままの入力があるかを返す。
+  bool IsHoldingInput() const;
+  FControlInput& GetControlInput();
   EInputDeviceType GetLastInputDevice() const;
   bool IsLastInputDevice(EInputDeviceType DeviceType) const;
 

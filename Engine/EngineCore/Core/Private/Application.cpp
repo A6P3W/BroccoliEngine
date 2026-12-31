@@ -35,6 +35,7 @@
 
 #include "AutomationSubsystem.h"
 #include "BroccoliRaylib.h"
+#include "ControlInput.h"
 #include "DebugOverlay.h"
 #ifdef _EDITOR
 #include "EditorMode.h"
@@ -492,6 +493,7 @@ bool Application::ProcessSceneChanges() {
   auto& Manager = SceneManager::GetInstance();
   UpdateControl.FailSupersededLevel(Manager.GetPendingRequestId());
   const auto Result = Manager.ProcessSceneChanges();
+  if (Result.Success) InputManager::GetInstance().GetControlInput().Clear();
   World* CurrentScene = SceneManager::GetInstance().GetCurrentScene();
   if (CurrentScene != nullptr) {
     if (AGameModeBase* CurrentGameMode = CurrentScene->GetGameMode()) {
@@ -600,16 +602,16 @@ bool Application::EngineUpdate(float FrameDeltaTime, bool ProcessInput) {
 #if !defined(_RELEASE)
   PerformanceOverlay.EndSection(EPerformanceSection::Network);
 #endif
-  if (ProcessInput) {
 #if !defined(_RELEASE)
-    PerformanceOverlay.BeginSection(EPerformanceSection::Input);
+  PerformanceOverlay.BeginSection(EPerformanceSection::Input);
 #endif
-    InputManager::GetInstance().Update();
+  InputManager::GetInstance().Update({
+      .UpdateNumber = UpdateControl.GetCompletedUpdates() + 1,
+      .IsStep = UpdateControl.IsStepUpdate(),
+      .CanReadPhysicalInput = ProcessInput,
+  });
 #if !defined(_RELEASE)
-    PerformanceOverlay.EndSection(EPerformanceSection::Input);
-#endif
-  }
-#if !defined(_RELEASE)
+  PerformanceOverlay.EndSection(EPerformanceSection::Input);
   PerformanceOverlay.BeginSection(EPerformanceSection::Http);
 #endif
   HttpManager::GetInstance().Update();

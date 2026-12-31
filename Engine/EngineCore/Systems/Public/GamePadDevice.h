@@ -13,6 +13,8 @@ class BROCCOLI_ENGINE_API GamepadDevice : public InputDevice {
   GamepadDevice& operator=(const GamepadDevice&) = delete;
 
   void Update() override;
+  void UpdateFromControl(const FInputState& State) override;
+  bool IsHoldingInput() const override;
   EInputDeviceType GetDeviceType() const override { return EInputDeviceType::Gamepad; }
   bool HasInputThisFrame() const override;
   bool GetPressStart(int Code) const override;

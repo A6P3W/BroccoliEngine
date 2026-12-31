@@ -6,6 +6,7 @@
 #include <cstddef>
 
 #include "BroccoliRaylib.h"
+#include "InputState.h"
 
 namespace {
 constexpr std::size_t GamepadButtonCount = static_cast<std::size_t>(EGamepadButton::Count);
@@ -78,6 +79,21 @@ void GamepadDevice::Update() {
       NormalizeTrigger(GetGamepadAxisMovement(ImplPtr->GamepadIndex, GAMEPAD_AXIS_LEFT_TRIGGER));
   ImplPtr->Axes[static_cast<int>(AxisID::RightTrigger)] =
       NormalizeTrigger(GetGamepadAxisMovement(ImplPtr->GamepadIndex, GAMEPAD_AXIS_RIGHT_TRIGGER));
+}
+
+void GamepadDevice::UpdateFromControl(const FInputState& State) {
+  ImplPtr->PreviousButtons = ImplPtr->Buttons;
+  ImplPtr->Buttons = State.GamepadButtons;
+  ImplPtr->Axes = State.GamepadAxes;
+  for (const AxisID Axis : {AxisID::LeftX, AxisID::LeftY, AxisID::RightX, AxisID::RightY}) {
+    float& Value = ImplPtr->Axes[static_cast<int>(Axis)];
+    Value = ApplyDeadzone(Value, 0.2f);
+  }
+}
+
+bool GamepadDevice::IsHoldingInput() const {
+  return std::ranges::contains(ImplPtr->Buttons, true) ||
+         std::ranges::any_of(ImplPtr->Axes, [](float Axis) { return Axis != 0.0f; });
 }
 
 bool GamepadDevice::HasInputThisFrame() const {

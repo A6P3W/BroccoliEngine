@@ -1,10 +1,12 @@
 #include "MouseDevice.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 
 #include "BroccoliRaylib.h"
 #include "EngineDefine.h"
+#include "InputState.h"
 
 namespace {
 constexpr std::size_t MouseButtonCount = static_cast<std::size_t>(EMouseButton::Count);
@@ -59,6 +61,7 @@ struct MouseDevice::Impl {
   int CurrentMouseY = 0;
   int PreviousMouseX = 0;
   int PreviousMouseY = 0;
+  bool PositionFromControl = false;
 };
 
 MouseDevice::MouseDevice() : ImplPtr(new Impl()) {
@@ -79,7 +82,25 @@ void MouseDevice::Update() {
   ImplPtr->PreviousMouseX = ImplPtr->CurrentMouseX;
   ImplPtr->PreviousMouseY = ImplPtr->CurrentMouseY;
   GetVirtualMousePoint(ImplPtr->CurrentMouseX, ImplPtr->CurrentMouseY);
+  if (ImplPtr->PositionFromControl) {
+    ImplPtr->PreviousMouseX = ImplPtr->CurrentMouseX;
+    ImplPtr->PreviousMouseY = ImplPtr->CurrentMouseY;
+    ImplPtr->PositionFromControl = false;
+  }
 }
+
+void MouseDevice::UpdateFromControl(const FInputState& State) {
+  ImplPtr->PreviousButtons = ImplPtr->Buttons;
+  ImplPtr->Buttons = State.MouseButtons;
+  ImplPtr->WheelDelta = State.MouseWheel;
+  ImplPtr->PreviousMouseX = State.PreviousMouseX;
+  ImplPtr->PreviousMouseY = State.PreviousMouseY;
+  ImplPtr->CurrentMouseX = State.MouseX;
+  ImplPtr->CurrentMouseY = State.MouseY;
+  ImplPtr->PositionFromControl = true;
+}
+
+bool MouseDevice::IsHoldingInput() const { return std::ranges::contains(ImplPtr->Buttons, true); }
 
 bool MouseDevice::HasInputThisFrame() const {
   for (std::size_t Index = 0; Index < MouseButtonCount; ++Index) {

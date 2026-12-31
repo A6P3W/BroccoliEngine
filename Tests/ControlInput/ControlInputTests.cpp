@@ -1,0 +1,382 @@
+#include <cassert>
+#include <cstdint>
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "BroccoliRaylib.h"
+#include "ControlInput.h"
+#include "GamePadDevice.h"
+#include "InputManager.h"
+#include "KeyboardDevice.h"
+#include "MouseDevice.h"
+
+// 装置が読むraylibの関数だけを差し替え、人の入力をこのプロセスの中で作る。
+namespace {
+struct FPhysicalInput {
+  std::set<int> Keys;
+  std::set<int> MouseButtons;
+  std::set<int> GamepadButtons;
+  float Wheel = 0.0f;
+  Vector2 MousePosition{};
+  float LeftX = 0.0f;
+};
+FPhysicalInput Physical;
+}  // namespace
+
+extern "C" {
+bool IsKeyDown(int Key) { return Physical.Keys.contains(Key); }
+bool IsMouseButtonDown(int Button) { return Physical.MouseButtons.contains(Button); }
+float GetMouseWheelMove(void) { return Physical.Wheel; }
+Vector2 GetMousePosition(void) { return Physical.MousePosition; }
+int GetScreenWidth(void) { return 1920; }
+int GetScreenHeight(void) { return 1080; }
+bool IsGamepadAvailable(int Gamepad) { return Gamepad == 0; }
+bool IsGamepadButtonDown(int, int Button) { return Physical.GamepadButtons.contains(Button); }
+float GetGamepadAxisMovement(int, int Axis) {
+  if (Axis == GAMEPAD_AXIS_LEFT_X) return Physical.LeftX;
+  return Axis == GAMEPAD_AXIS_LEFT_TRIGGER || Axis == GAMEPAD_AXIS_RIGHT_TRIGGER ? -1.0f : 0.0f;
+}
+}
+
+namespace {
+uint64_t LastUpdate = 1200;
+
+KeyboardDevice& Keyboard() { return *InputManager::GetInstance().GetDevice<KeyboardDevice>(); }
+MouseDevice& Mouse() { return *InputManager::GetInstance().GetDevice<MouseDevice>(); }
+GamepadDevice& Gamepad() { return *InputManager::GetInstance().GetDevice<GamepadDevice>(); }
+FControlInput& Control() { return InputManager::GetInstance().GetControlInput(); }
+
+void Advance(bool IsStep = true, bool CanReadPhysicalInput = true) {
+  InputManager::GetInstance().Update({++LastUpdate, IsStep, CanReadPhysicalInput});
+}
+
+nlohmann::json Send(const std::vector<FInputItem>& Items) {
+  return Control().Send(Items, InputManager::GetInstance().IsHoldingInput());
+}
+
+FInputItem Press(std::string Input, int64_t Updates = 1, int64_t At = 0) {
+  return {.Input = std::move(Input), .At = At, .Updates = Updates};
+}
+FInputItem Position(int64_t X, int64_t Y, int64_t At = 0) {
+  return {.Input = "MousePosition", .At = At, .X = X, .Y = Y};
+}
+FInputItem Amount(std::string Input, double Value, int64_t At = 0) {
+  return {.Input = std::move(Input), .At = At, .Value = Value};
+}
+
+/// @return S: 押した瞬間、P: 押し続け、R: 離した瞬間、-: なし
+template <class TDevice, class TCode>
+char Phase(const TDevice& Device, TCode Code) {
+  const bool Start = Device.GetPressStart(Code);
+  const bool Release = Device.GetRelease(Code);
+  assert(!(Start && Release));
+  if (Start) return 'S';
+  if (Release) return 'R';
+  return Device.GetPressing(Code) ? 'P' : '-';
+}
+
+std::string Record(EKey Key, int Updates, bool IsStep = true, bool CanReadPhysicalInput = true) {
+  std::string Phases;
+  for (int Index = 0; Index < Updates; ++Index) {
+    Advance(IsStep, CanReadPhysicalInput);
+    Phases += Phase(Keyboard(), Key);
+  }
+  return Phases;
+}
+
+void Reset() {
+  Physical = {};
+  Control().Release();
+  Advance();
+  Advance();
+  Advance();
+  assert(Control().GetState().at("owner") == "human");
+  assert(!InputManager::GetInstance().IsHoldingInput());
+}
+
+void ExpectInvalid(const std::vector<FInputItem>& Items, const std::string& Text) {
+  const nlohmann::json Before = Control().GetState();
+  const nlohmann::json Result = Send(Items);
+  assert(Result.at("error").at("code") == "INVALID_ARGUMENT");
+  assert(Result.at("error").at("message").get<std::string>().contains(Text));
+  assert(Control().GetState() == Before);
+}
+
+void TestScheduleProducesEachEdgeOnce() {
+  Reset();
+  const uint64_t Base = LastUpdate;
+  const auto Accepted = Send({Press("W", 30), Press("Space", 1, 10)});
+  assert(Accepted.at("updatesUntilIdle") == 31);
+  assert(Accepted.at("continued").empty());
+  assert(Control().GetState().at("startedUpdate").is_null());
+
+  std::string W;
+  std::string Space;
+  for (int Index = 0; Index < 32; ++Index) {
+    Advance();
+    W += Phase(Keyboard(), EKey::W);
+    Space += Phase(Keyboard(), EKey::Space);
+  }
+  assert(W == "S" + std::string(29, 'P') + "R-");
+  assert(Space == std::string(10, '-') + "SR" + std::string(20, '-'));
+  const auto State = Control().GetState();
+  assert(State.at("owner") == "control");
+  assert(State.at("startedUpdate") == Base + 1);
+  assert(State.at("remainingUpdates") == 0);
+  assert(State.at("pressed").empty());
+}
+
+void TestReplacementKeepsHeldInputAndReleasesTheRest() {
+  Reset();
+  Send({Press("D", 120), Press("LeftShift", 120)});
+  Advance();
+  assert(Control().GetState().at("pressed") == nlohmann::json({"D", "LeftShift"}));
+  const auto Accepted = Send({Press("A", 2), Press("D", 1)});
+  assert(Accepted.at("continued") == nlohmann::json({"D"}));
+  assert(Accepted.at("updatesUntilIdle") == 3);
+  Advance();
+  assert(Phase(Keyboard(), EKey::A) == 'S');
+  assert(Phase(Keyboard(), EKey::D) == 'P');
+  assert(Phase(Keyboard(), EKey::LeftShift) == 'R');
+  Advance();
+  assert(Phase(Keyboard(), EKey::D) == 'R');
+
+  assert(Send({}).at("updatesUntilIdle") == 1);
+  Advance();
+  assert(Phase(Keyboard(), EKey::A) == 'R');
+  assert(Control().GetState().at("owner") == "control");
+  assert(Send({}).at("updatesUntilIdle") == 0);
+}
+
+void TestLaterScheduleInTheSameUpdateWins() {
+  Reset();
+  Send({Press("W", 5)});
+  Send({Press("Space", 1)});
+  Advance();
+  assert(Phase(Keyboard(), EKey::W) == '-');
+  assert(Phase(Keyboard(), EKey::Space) == 'S');
+}
+
+void TestPhysicalKeyIsReleasedBeforeControlStarts() {
+  Reset();
+  Physical.Keys = {KEY_W};
+  Advance();
+  const auto Accepted = Send({Press("W", 3)});
+  assert(Accepted.at("updatesUntilIdle") == 5);
+  assert(Accepted.at("continued").empty());
+  assert(Control().GetState().at("remainingUpdates") == 5);
+  const uint64_t Base = LastUpdate;
+  assert(Record(EKey::W, 6) == "RSPPR-");
+  assert(Control().GetState().at("startedUpdate") == Base + 2);
+}
+
+void TestPhysicalInputIsIgnoredDuringControl() {
+  Reset();
+  Send({});
+  Physical.Keys = {KEY_W};
+  Physical.MousePosition = {100, 200};
+  Physical.Wheel = 1.0f;
+  Physical.GamepadButtons = {GAMEPAD_BUTTON_RIGHT_FACE_DOWN};
+  Physical.LeftX = 1.0f;
+  for (int Index = 0; Index < 3; ++Index) {
+    Advance();
+    assert(!InputManager::GetInstance().IsHoldingInput());
+    assert(Mouse().GetMouseX() == 960 && Mouse().GetMouseY() == 540);
+    assert(Mouse().GetAxis(MouseDevice::Wheel) == 0.0f);
+    assert(Mouse().GetAxis(MouseDevice::MouseX) == 0.0f);
+  }
+}
+
+void TestReleaseDeliversTheReleaseBeforePhysicalInput() {
+  Reset();
+  Send({Press("W", 10), Position(100, 200)});
+  Advance();
+  Physical.Keys = {KEY_W};
+  Physical.MousePosition = {700, 800};
+  Control().Release();
+  assert(Control().GetState().at("owner") == "releasing");
+  assert(Control().GetState().at("remainingUpdates") == 0);
+  Advance();
+  assert(Phase(Keyboard(), EKey::W) == 'R');
+  assert(Control().GetState().at("owner") == "human");
+  Advance();
+  assert(Phase(Keyboard(), EKey::W) == 'S');
+  assert(Mouse().GetMouseX() == 700 && Mouse().GetMouseY() == 800);
+  assert(Mouse().GetAxis(MouseDevice::MouseX) == 0.0f);
+  assert(Mouse().GetAxis(MouseDevice::MouseY) == 0.0f);
+  Physical.MousePosition = {710, 800};
+  Advance();
+  assert(Phase(Keyboard(), EKey::W) == 'P');
+  assert(Mouse().GetAxis(MouseDevice::MouseX) == 10.0f);
+}
+
+void TestReleaseBeforeAnyUpdateLeavesPhysicalInputUntouched() {
+  Reset();
+  Physical.Keys = {KEY_W};
+  Advance();
+  Send({Press("A", 5)});
+  Control().Release();
+  assert(Control().GetState().at("owner") == "human");
+  assert(Record(EKey::W, 2) == "PP");
+}
+
+void TestSendWhileReleasingStartsAfterTheRelease() {
+  Reset();
+  Send({Press("W", 10)});
+  Advance();
+  Control().Release();
+  assert(Send({Press("W", 1)}).at("updatesUntilIdle") == 3);
+  assert(Record(EKey::W, 4) == "RSR-");
+}
+
+void TestAutomaticReleaseCountsOnlyRunningUpdatesAfterTheSchedule() {
+  Reset();
+  Send({Press("W", 1)});
+  Physical.Keys = {KEY_A};
+  Record(EKey::W, 2, false);
+  Record(EKey::W, 3000, true);
+  assert(Control().GetState().at("owner") == "control");
+  assert(Record(EKey::A, 1799, false) == std::string(1799, '-'));
+  assert(Control().GetState().at("owner") == "control");
+  assert(Record(EKey::A, 3, false) == "-SP");
+  assert(Control().GetState().at("owner") == "human");
+
+  Reset();
+  Send({});
+  Record(EKey::A, 1799, false);
+  Send({});
+  Record(EKey::A, 1799, false);
+  assert(Control().GetState().at("owner") == "control");
+}
+
+void TestLevelChangeDropsTheScheduleButKeepsControl() {
+  Reset();
+  Send({Press("W", 10), Press("Space", 1, 5)});
+  Advance();
+  Control().Clear();
+  assert(Control().GetState().at("remainingUpdates") == 1);
+  assert(Record(EKey::W, 2) == "R-");
+  assert(Record(EKey::Space, 10) == "----------");
+  assert(Control().GetState().at("owner") == "control");
+
+  Send({Press("W", 10)});
+  Control().Clear();
+  assert(Record(EKey::W, 3) == "---");
+  assert(Control().GetState().at("startedUpdate").is_null());
+}
+
+void TestLiveResizeAdvancesTheScheduleWithoutRepeatingEdges() {
+  Reset();
+  Send({Press("W", 2), Position(100, 100), Amount("MouseWheel", 2.0, 1)});
+  Physical.Keys = {KEY_W};
+  Advance(false, false);
+  assert(Phase(Keyboard(), EKey::W) == 'S');
+  assert(Mouse().GetAxis(MouseDevice::MouseX) == -860.0f);
+  Advance(false, false);
+  assert(Phase(Keyboard(), EKey::W) == 'P');
+  assert(Mouse().GetAxis(MouseDevice::Wheel) == 2.0f);
+  assert(Mouse().GetAxis(MouseDevice::MouseX) == 0.0f);
+  Control().Release();
+  assert(Record(EKey::W, 3, false, false) == "R--");
+  assert(Mouse().GetAxis(MouseDevice::Wheel) == 0.0f);
+  assert(Record(EKey::W, 2) == "SP");
+}
+
+void TestMouseAndGamepadValues() {
+  Reset();
+  Physical.MousePosition = {5, 5};
+  Advance();
+  Send({
+      Position(1919, 0),
+      Position(1000, 1079, 2),
+      Amount("MouseWheel", -1.5),
+      Press("MouseLeft", 2),
+      Press("GamepadSouth", 1),
+      Amount("GamepadLeftX", -1.0),
+      Amount("GamepadLeftY", 0.19),
+      Amount("GamepadLeftTrigger", 0.25),
+      Amount("GamepadLeftX", 0.6, 1),
+  });
+  Advance();
+  assert(Mouse().GetMouseX() == 1919 && Mouse().GetMouseY() == 0);
+  assert(Mouse().GetAxis(MouseDevice::MouseX) == 959.0f);
+  assert(Mouse().GetAxis(MouseDevice::Wheel) == -1.5f);
+  assert(Phase(Mouse(), EMouseButton::Left) == 'S');
+  assert(Phase(Gamepad(), EGamepadButton::South) == 'S');
+  assert(Gamepad().GetAxis(static_cast<int>(AxisID::LeftX)) == -1.0f);
+  assert(Gamepad().GetAxis(static_cast<int>(AxisID::LeftY)) == 0.0f);
+  assert(Gamepad().GetAxis(static_cast<int>(AxisID::LeftTrigger)) == 0.25f);
+  Advance();
+  assert(Mouse().GetMouseX() == 1919);
+  assert(Mouse().GetAxis(MouseDevice::Wheel) == 0.0f);
+  assert(Gamepad().GetAxis(static_cast<int>(AxisID::LeftX)) > 0.49f);
+  Advance();
+  assert(Mouse().GetMouseX() == 1000 && Mouse().GetMouseY() == 1079);
+  assert(Phase(Mouse(), EMouseButton::Left) == 'R');
+  assert(Gamepad().GetAxis(static_cast<int>(AxisID::LeftX)) == 0.0f);
+}
+
+void TestInvalidSchedulesChangeNothing() {
+  Reset();
+  ExpectInvalid({Press("W"), Press("Jump")}, "inputs[1] 'Jump': unknown input name");
+  ExpectInvalid({Press("Jump")}, "GamepadRightTrigger");
+  ExpectInvalid({Press("W", 0)}, "updates must be between 1 and 1800");
+  ExpectInvalid({Press("W", 1801)}, "updates must be between 1 and 1800");
+  ExpectInvalid({Press("W", 1, -1)}, "at must be between 0 and 1799");
+  ExpectInvalid({Press("W", 2, 1799)}, "at + updates");
+  ExpectInvalid({Press("W", 5), Press("W", 1, 4)}, "more than once");
+  ExpectInvalid({Press("W", 1, 5), Press("W", 5)}, "can start at 6");
+  ExpectInvalid({Position(1920, 0)}, "x must be between 0 and 1919");
+  ExpectInvalid({Position(0, -1)}, "y must be between 0 and 1079");
+  ExpectInvalid({{.Input = "MousePosition", .X = 1}}, "x must be");
+  ExpectInvalid({{.Input = "MousePosition", .Updates = 1, .X = 1, .Y = 1}}, "updates is not");
+  ExpectInvalid({Position(1, 1), Position(2, 2)}, "more than once");
+  ExpectInvalid({Amount("GamepadLeftX", 1.01)}, "between -1 and 1");
+  ExpectInvalid({Amount("GamepadLeftTrigger", -0.1)}, "between 0 and 1");
+  ExpectInvalid({Press("GamepadLeftX")}, "value is required");
+  ExpectInvalid({Amount("W", 1.0)}, "value is not allowed");
+  ExpectInvalid({Amount("MouseWheel", 1e300)}, "finite 32-bit");
+  ExpectInvalid({{.Input = "W", .X = 1}}, "only for MousePosition");
+  ExpectInvalid(std::vector<FInputItem>(1025, Press("W")), "more than 1024");
+
+  Send({Press("W", 10)});
+  Advance();
+  ExpectInvalid({Press("Jump")}, "unknown input name");
+  assert(Record(EKey::W, 1) == "P");
+  assert(Send({Press("W", 1800)}).at("updatesUntilIdle") == 1801);
+}
+
+void TestWithoutControlThePhysicalInputIsUnchanged() {
+  Reset();
+  Physical.Keys = {KEY_W};
+  assert(Record(EKey::W, 2) == "SP");
+  Physical.Keys.clear();
+  assert(Record(EKey::W, 2, false, false) == "PP");
+  assert(Record(EKey::W, 2) == "R-");
+}
+}  // namespace
+
+int main() {
+  InputManager& Input = InputManager::GetInstance();
+  Input.AddDevice(std::make_unique<KeyboardDevice>());
+  Input.AddDevice(std::make_unique<MouseDevice>());
+  Input.AddDevice(std::make_unique<GamepadDevice>(1));
+
+  TestWithoutControlThePhysicalInputIsUnchanged();
+  TestScheduleProducesEachEdgeOnce();
+  TestReplacementKeepsHeldInputAndReleasesTheRest();
+  TestLaterScheduleInTheSameUpdateWins();
+  TestPhysicalKeyIsReleasedBeforeControlStarts();
+  TestPhysicalInputIsIgnoredDuringControl();
+  TestReleaseDeliversTheReleaseBeforePhysicalInput();
+  TestReleaseBeforeAnyUpdateLeavesPhysicalInputUntouched();
+  TestSendWhileReleasingStartsAfterTheRelease();
+  TestAutomaticReleaseCountsOnlyRunningUpdatesAfterTheSchedule();
+  TestLevelChangeDropsTheScheduleButKeepsControl();
+  TestLiveResizeAdvancesTheScheduleWithoutRepeatingEdges();
+  TestMouseAndGamepadValues();
+  TestInvalidSchedulesChangeNothing();
+  return 0;
+}
