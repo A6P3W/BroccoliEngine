@@ -118,6 +118,22 @@ def TestValidateUserPresetsWarnsAboutInheritedPath(
   assert ("$penv{PATH}" in capsys.readouterr().err) == ExpectsWarning
 
 
+def TestBuildWarnsAboutInheritedPathWithoutReconfigure(
+  TmpPath: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+  (TmpPath / "CMakeUserPresets.json").write_text('{"PATH": "$penv{PATH}"}', encoding="utf-8")
+  CacheFile = TmpPath / "build" / "windows-x64-gcc26" / "CMakeCache.txt"
+  CacheFile.parent.mkdir(parents=True)
+  CacheFile.write_text("cache", encoding="utf-8")
+  monkeypatch.setattr(cli, "StageBuiltProject", lambda *Arguments: None)
+  monkeypatch.setattr(cli, "FindCmakeCommand", lambda: "cmake")
+  monkeypatch.setattr(cli.subprocess, "run", lambda *Arguments, **Options: None)
+
+  cli.Build(TmpPath, "Debug", False)
+
+  assert "$penv{PATH}" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("HasUserPresets", [False, True])
 @pytest.mark.parametrize("Configuration", ["Debug", "Editor"])
 def TestBuildSelectsEnvironmentOrLocalPresets(

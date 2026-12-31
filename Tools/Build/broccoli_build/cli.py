@@ -128,6 +128,8 @@ def Build(ProjectDirectory: Path, Configuration: str, Reconfigure: bool) -> None
   CmakeCommand = FindCmakeCommand()
   if Reconfigure or not (ProjectDirectory / CMAKE_CACHE_FILE).is_file():
     Regenerate(ProjectDirectory, CmakeCommand)
+  else:
+    ValidateUserPresets(ProjectDirectory)
 
   SelectedBuildPreset = BuildPreset(ProjectDirectory, Configuration)
   subprocess.run(
