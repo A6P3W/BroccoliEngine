@@ -105,7 +105,9 @@ def TestRenderTemplatesCreatesBasicGameplay(
   SharedConfigurePresets = {
     Preset["name"]: Preset for Preset in SharedPresetsData.get("configurePresets", [])
   }
+  assert SharedPresetsData["include"] == ["BroccoliEngine/CMakeBuildPathPresets.json"]
   assert "windows-x64" in SharedConfigurePresets
+  assert SharedConfigurePresets["windows-x64"]["inherits"] == "broccoli-build-path"
   assert "windows-x64-env" in SharedConfigurePresets
   SharedBuildPresets = {Preset["name"] for Preset in SharedPresetsData.get("buildPresets", [])}
   assert {"debug-env", "editor-env"} <= SharedBuildPresets
