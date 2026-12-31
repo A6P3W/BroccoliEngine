@@ -103,6 +103,12 @@ def ValidateUserPresets(ProjectDirectory: Path) -> None:
         f"CMakeUserPresets.json still contains {Placeholder}. "
         "Please configure the local vcpkg and MinGW paths."
       )
+  if "$penv{PATH}" in PresetsText:
+    print(
+      "Warning: CMakeUserPresets.json inherits $penv{PATH}, so vcpkg may rebuild its libraries "
+      "in every worktree. Update PATH as described in Documents/BuildSetup.md.",
+      file=sys.stderr,
+    )
 
 
 def Regenerate(ProjectDirectory: Path, CmakeCommand: str | None = None) -> None:

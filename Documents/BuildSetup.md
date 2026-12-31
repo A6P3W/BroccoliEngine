@@ -46,7 +46,7 @@ copy CMakeUserPresets.json.template CMakeUserPresets.json
       "inherits": "windows-x64",
       "environment": {
         "VCPKG_ROOT": "{YOUR_VCPKG_ROOT_DIRECTORY}",
-        "PATH": "{YOUR_MINGW_BIN_DIRECTORY};$penv{PATH}"
+        "PATH": "{YOUR_MINGW_BIN_DIRECTORY};$penv{SystemRoot}/System32;$penv{SystemRoot}/System32/WindowsPowerShell/v1.0;$penv{ProgramFiles}/PowerShell/7;$penv{LOCALAPPDATA}/Microsoft/WindowsApps/Microsoft.PowerShell_8wekyb3d8bbwe;$penv{ProgramFiles}/Git/cmd"
       },
       "cacheVariables": {
         "CMAKE_C_COMPILER": "{YOUR_MINGW_BIN_DIRECTORY}/gcc.exe",
@@ -66,6 +66,30 @@ copy CMakeUserPresets.json.template CMakeUserPresets.json
   MinGW-w64 GCC および Ninja が配置されている `bin` ディレクトリパスを指定します。（例: `C:/msys64/mingw64/bin`）
 
 > **Note:** `CMakeUserPresets.json` は個人環境設定のため、Git 管理対象外となっています。
+
+### ビルド時の PATH
+
+`windows-x64-local` の `PATH` は、呼び出し元の `PATH` を引き継がない固定の内容です。vcpkg の triplet `x64-mingw-static` は `PATH` をバイナリキャッシュのキー (ABI) に含めるため、`PATH` がワークツリーやシェルごとに変わると、保存済みライブラリを使わずに作り直してしまいます。`$penv{PATH}` は追加しないでください。
+
+| 場所 | 使う道具 |
+| --- | --- |
+| `{YOUR_MINGW_BIN_DIRECTORY}` | GCC、binutils、Ninja |
+| `System32` | `cmd` などの Windows 標準コマンド |
+| `System32/WindowsPowerShell/v1.0` | Windows PowerShell（PowerShell 7 がない場合） |
+| `PowerShell/7`、`WindowsApps/Microsoft.PowerShell_8wekyb3d8bbwe` | PowerShell 7（MSI 版、Microsoft Store / MSIX 版） |
+| `Git/cmd` | Git |
+
+* 上記以外の場所に入れた道具がビルドで必要な場合は、その場所だけを `PATH` に追記します。
+* `uv` は `PATH` に追記する必要はありません。`broccoli.bat` 経由では `uv run` が渡す環境変数 `UV` を使います。`cmake` を直接実行する場合は `%USERPROFILE%\.local\bin` と WinGet の配置先を探します。別の場所にある場合は `-DBROCCOLI_UV_EXECUTABLE=<uv.exe のパス>` を指定してください。
+* 保存済みライブラリは、`PATH` の内容が同じビルドの間で使い回されます。`PATH` はユーザーごとのフォルダを含むため、ユーザー間では共有されません。
+
+### 既存の `CMakeUserPresets.json` の更新
+
+`PATH` に `$penv{PATH}` が残っている場合は、次の手順で更新します。`CMakeUserPresets.json` は Git 管理対象外なので、自動では更新されません。
+
+1. `CMakeUserPresets.json` の `environment.PATH` を、`CMakeUserPresets.json.template` の `PATH` に置き換え、`{YOUR_MINGW_BIN_DIRECTORY}` を自分の値にします。独自の設定がなければ、テンプレートをコピーし直してプレースホルダーを置き換えても構いません。
+2. ワークツリーごとに `CMakeUserPresets.json` がある場合は、それぞれ更新します。
+3. 構成済みのワークツリーでは `broccoli.bat build Debug --reconfigure` を実行します。`PATH` が変わるため、更新後の最初の1回は vcpkg のライブラリを作り直します。
 
 ---
 

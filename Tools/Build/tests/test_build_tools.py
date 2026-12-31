@@ -103,6 +103,21 @@ def TestRegenerateDoesNotBuild(TmpPath: Path, monkeypatch: pytest.MonkeyPatch) -
   assert Commands == [["cmake", "--preset", "windows-x64-local"]]
 
 
+@pytest.mark.parametrize(
+  ("PathValue", "ExpectsWarning"), [("C:/mingw64/bin;$penv{PATH}", True), ("C:/mingw64/bin", False)]
+)
+def TestValidateUserPresetsWarnsAboutInheritedPath(
+  TmpPath: Path, capsys: pytest.CaptureFixture[str], PathValue: str, ExpectsWarning: bool
+) -> None:
+  (TmpPath / "CMakeUserPresets.json").write_text(
+    json.dumps({"configurePresets": [{"environment": {"PATH": PathValue}}]}), encoding="utf-8"
+  )
+
+  cli.ValidateUserPresets(TmpPath)
+
+  assert ("$penv{PATH}" in capsys.readouterr().err) == ExpectsWarning
+
+
 @pytest.mark.parametrize("HasUserPresets", [False, True])
 @pytest.mark.parametrize("Configuration", ["Debug", "Editor"])
 def TestBuildSelectsEnvironmentOrLocalPresets(
