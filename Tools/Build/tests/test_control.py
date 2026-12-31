@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -352,6 +353,30 @@ def TestScreenshotSavesAUniqueFileByDefault(monkeypatch, tmp_path, IncludeEditor
     "completedEngineUpdates": 30,
   }
   assert Client.Calls == [("capture_screenshot", (), {"IncludeEditor": IncludeEditor})] * 2
+
+
+def TestScreenshotWaitsForAnUnusedTimestamp(monkeypatch, tmp_path) -> None:  # type: ignore[no-untyped-def]
+  First = datetime(2026, 12, 31, 12, 0, 0, 1)
+  Times = iter([First, First, First, First.replace(microsecond=2)])
+
+  class CoarseClock:
+    @staticmethod
+    def now() -> datetime:
+      return next(Times)
+
+  monkeypatch.chdir(tmp_path)
+  monkeypatch.setattr(control, "datetime", CoarseClock)
+  Arguments = control.CreateParser().parse_args(["screenshot"])
+
+  Names = [
+    Path(str(control.Dispatch(FakeControlClient(), Arguments)["path"])).name  # type: ignore[arg-type]
+    for _ in range(2)
+  ]
+
+  assert Names == [
+    "20261231-120000-000001-game.png",
+    "20261231-120000-000002-game.png",
+  ]
 
 
 def TestScreenshotWritesTheRequestedPath(monkeypatch, tmp_path) -> None:  # type: ignore[no-untyped-def]

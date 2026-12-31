@@ -537,21 +537,32 @@ def CreateParser() -> argparse.ArgumentParser:
   return Parser
 
 
+def CreateScreenshotPath(IncludeEditor: bool) -> Path:
+  Content = "editor" if IncludeEditor else "game"
+  Timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+  return Path("Intermediate") / "Screenshots" / f"{Timestamp}-{Content}.png"
+
+
 def SaveScreenshot(
   Client: ControlClient, IncludeEditor: bool, Output: Path | None
 ) -> dict[str, object]:
   """Capture one screenshot and write it only after the capture succeeded."""
 
   Captured = Client.capture_screenshot(IncludeEditor=IncludeEditor)
-  Destination = Output
-  if Destination is None:
-    Content = "editor" if IncludeEditor else "game"
-    Timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    Destination = Path("Intermediate") / "Screenshots" / f"{Timestamp}-{Content}.png"
-  Destination = Destination.resolve()
+  Destination = (Output or CreateScreenshotPath(IncludeEditor)).resolve()
   try:
     Destination.parent.mkdir(parents=True, exist_ok=True)
-    with Destination.open("xb" if Output is None else "wb") as File:
+    if Output is None:
+      # The clock can return the same time twice, so try again until the name is unused.
+      while True:
+        try:
+          File = Destination.open("xb")
+          break
+        except FileExistsError:
+          Destination = CreateScreenshotPath(IncludeEditor).resolve()
+    else:
+      File = Destination.open("wb")
+    with File:
       File.write(Captured.Png)
   except OSError as Error:
     raise ValueError(f"Could not save the screenshot to '{Destination}': {Error}") from Error
