@@ -139,6 +139,8 @@ broccoli.bat control step-engine-update 31 --wait
 
 `MousePosition` と `MouseWheel` は 1 更新だけの指定なので、更新数を付けられない。位置は次に指定するまで残る。ドラッグは、位置を複数並べる。
 
+ホイールの値が届くのは指定した 1 更新だけで、`updatesUntilIdle` はそれを届けるまでの数を示す。値が 0 に戻るのは、その次の更新になる。
+
 ```powershell
 broccoli.bat control send-input "MouseLeft:3" "MousePosition=740,320" "MousePosition=770,350@1" "MousePosition=800,380@2"
 broccoli.bat control send-input "GamepadLeftX=0.8:30" "GamepadSouth:1@5"

@@ -63,3 +63,11 @@ AI は状態の取得、停止とステップ実行、撮影ができるが、�
 - [x] T4. Python クライアント、CLI、CI のテスト
 - [x] T5. 実機テスト（`Tools/Control/tests/live_engine_input.py`）
 - [x] T6. 使い方を `Documents/AutoControlCli.md` へ反映し、Archive へ移す
+
+## 4. レビュー結果
+
+- 直した: 停止中に `release_input` を呼ぶと、離す更新が残っているのに `remainingUpdates` が 0 だった。`releasing` の間は 1 を返す。
+- 直した: 遊び（0.2 未満）に入ったスティックを、`continued`、`pressed`、`updatesUntilIdle` が押下として扱っていた。遊びの規則を `GamepadDevice::ApplyStickDeadzone` だけに置き、人の入力も Control の入力も、ゲームに届く値で判定する。
+- 直さない: JSON の同じ項目の重複（`"updates":0,"updates":1`）を受け付ける。JSON の読み取り全体に共通する既存の動作で、採用される値は検査を通っている。
+- 直さない: トリガーの `-1e-999` を受け付ける。浮動小数で -0.0 になる値で、ゲームに届くのは 0。範囲外の値は届かない。
+- 動作は変えない: ホイールだけの予定は、届けた時点で残り 0 になる。`updatesUntilIdle` が届けるまでの数であることを使い方に書いた。
