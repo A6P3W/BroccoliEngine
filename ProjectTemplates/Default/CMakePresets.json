@@ -5,10 +5,12 @@
     "minor": 2,
     "patch": 0
   },
+  "include": ["BroccoliEngine/CMakeBuildPathPresets.json"],
   "configurePresets": [
     {
       "name": "windows-x64",
       "hidden": true,
+      "inherits": "broccoli-build-path",
       "displayName": "Windows x64",
       "generator": "Ninja Multi-Config",
       "binaryDir": "${sourceDir}/build/windows-x64-gcc26",

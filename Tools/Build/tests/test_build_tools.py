@@ -134,6 +134,21 @@ def TestBuildWarnsAboutInheritedPathWithoutReconfigure(
   assert "$penv{PATH}" in capsys.readouterr().err
 
 
+def TestValidateUserPresetsRequiresSharedBuildPath(TmpPath: Path) -> None:
+  (TmpPath / "CMakeUserPresets.json").write_text(
+    '{"PATH": "C:/mingw64/bin;$env{BROCCOLI_BUILD_PATH}"}', encoding="utf-8"
+  )
+  (TmpPath / "CMakePresets.json").write_text("{}", encoding="utf-8")
+
+  with pytest.raises(RuntimeError, match="BROCCOLI_BUILD_PATH"):
+    cli.ValidateUserPresets(TmpPath)
+
+  (TmpPath / "CMakePresets.json").write_text(
+    '{"include": ["BroccoliEngine/CMakeBuildPathPresets.json"]}', encoding="utf-8"
+  )
+  cli.ValidateUserPresets(TmpPath)
+
+
 @pytest.mark.parametrize("HasUserPresets", [False, True])
 @pytest.mark.parametrize("Configuration", ["Debug", "Editor"])
 def TestBuildSelectsEnvironmentOrLocalPresets(

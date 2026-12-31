@@ -103,6 +103,16 @@ def ValidateUserPresets(ProjectDirectory: Path) -> None:
         f"CMakeUserPresets.json still contains {Placeholder}. "
         "Please configure the local vcpkg and MinGW paths."
       )
+  SharedPresetsPath = ProjectDirectory / "CMakePresets.json"
+  if "$env{BROCCOLI_BUILD_PATH}" in PresetsText and (
+    not SharedPresetsPath.is_file()
+    or "CMakeBuildPathPresets.json" not in SharedPresetsPath.read_text(encoding="utf-8")
+  ):
+    raise RuntimeError(
+      "CMakeUserPresets.json uses BROCCOLI_BUILD_PATH, but CMakePresets.json does not include "
+      "CMakeBuildPathPresets.json. Update CMakePresets.json as described in "
+      "BroccoliEngine/Documents/BuildSetup.md."
+    )
   if "$penv{PATH}" in PresetsText:
     print(
       "Warning: CMakeUserPresets.json inherits $penv{PATH}, so vcpkg may rebuild its libraries "
