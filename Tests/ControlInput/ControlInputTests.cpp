@@ -197,10 +197,11 @@ void TestReleaseDeliversTheReleaseBeforePhysicalInput() {
   Physical.MousePosition = {700, 800};
   Control().Release();
   assert(Control().GetState().at("owner") == "releasing");
-  assert(Control().GetState().at("remainingUpdates") == 0);
+  assert(Control().GetState().at("remainingUpdates") == 1);
   Advance();
   assert(Phase(Keyboard(), EKey::W) == 'R');
   assert(Control().GetState().at("owner") == "human");
+  assert(Control().GetState().at("remainingUpdates") == 0);
   Advance();
   assert(Phase(Keyboard(), EKey::W) == 'S');
   assert(Mouse().GetMouseX() == 700 && Mouse().GetMouseY() == 800);
@@ -318,6 +319,42 @@ void TestMouseAndGamepadValues() {
   assert(Gamepad().GetAxis(static_cast<int>(AxisID::LeftX)) == 0.0f);
 }
 
+void TestStickInsideTheDeadzoneIsNotHeld() {
+  const auto LeftX = [] { return Gamepad().GetAxis(static_cast<int>(AxisID::LeftX)); };
+  const auto Tilt = [](double Value, int64_t Updates) {
+    return FInputItem{.Input = "GamepadLeftX", .Updates = Updates, .Value = Value};
+  };
+  Reset();
+  assert(Send({Tilt(0.8, 8)}).at("updatesUntilIdle") == 9);
+  Advance();
+  assert(LeftX() > 0.74f);
+  assert(Control().GetState().at("pressed") == nlohmann::json({"GamepadLeftX"}));
+
+  const auto Accepted = Send({Tilt(-0.1, 8)});
+  assert(Accepted.at("continued").empty());
+  assert(Accepted.at("updatesUntilIdle") == 8);
+  Advance();
+  assert(LeftX() == 0.0f);
+  assert(Control().GetState().at("pressed").empty());
+  assert(Control().GetState().at("remainingUpdates") == 7);
+  assert(Send({}).at("updatesUntilIdle") == 0);
+
+  Send({Tilt(0.1, 8)});
+  Advance();
+  Control().Release();
+  assert(Control().GetState().at("owner") == "human");
+
+  // 人のスティックも同じ遊びで判定し、傾きが届いていなければ離す更新を挟まない。
+  Reset();
+  Physical.LeftX = 0.1f;
+  Advance();
+  assert(Send({Press("W", 1)}).at("updatesUntilIdle") == 2);
+  Reset();
+  Physical.LeftX = 0.8f;
+  Advance();
+  assert(Send({Press("W", 1)}).at("updatesUntilIdle") == 3);
+}
+
 void TestInvalidSchedulesChangeNothing() {
   Reset();
   ExpectInvalid({Press("W"), Press("Jump")}, "inputs[1] 'Jump': unknown input name");
@@ -377,6 +414,7 @@ int main() {
   TestLevelChangeDropsTheScheduleButKeepsControl();
   TestLiveResizeAdvancesTheScheduleWithoutRepeatingEdges();
   TestMouseAndGamepadValues();
+  TestStickInsideTheDeadzoneIsNotHeld();
   TestInvalidSchedulesChangeNothing();
   return 0;
 }

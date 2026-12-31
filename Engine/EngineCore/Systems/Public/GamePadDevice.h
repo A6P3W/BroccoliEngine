@@ -28,9 +28,10 @@ class BROCCOLI_ENGINE_API GamepadDevice : public InputDevice {
   bool GetPressing(EGamepadButton Button) const { return GetPressing(static_cast<int>(Button)); }
   bool GetRelease(EGamepadButton Button) const { return GetRelease(static_cast<int>(Button)); }
 
- private:
-  static float ApplyDeadzone(float Value, float Deadzone);
+  /// @brief スティックの傾きを、遊び（デッドゾーン）を除いたゲームに届く値へ変換する。
+  static float ApplyStickDeadzone(float Value);
 
+ private:
   struct Impl;
   Impl* ImplPtr = nullptr;
 };

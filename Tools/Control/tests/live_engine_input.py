@@ -134,6 +134,13 @@ def CheckMovement(Engine: EngineSession, UseCli: bool) -> dict[str, Any]:
   Send(Engine, {"input": "GamepadLeftX", "value": 1.0, "updates": 30})
   Engine.Step(31)
   Check(GetPawnX(Engine) == Runs[0][-1], "The stick and the key moved the pawn differently.")
+  Send(Engine, {"input": "GamepadLeftX", "value": 0.8, "updates": 8})
+  Engine.Step(1)
+  Check(GetInput(Engine).Pressed == ("GamepadLeftX",), f"Unexpected: {GetInput(Engine)}")
+  Neutral = Send(Engine, {"input": "GamepadLeftX", "value": 0.1, "updates": 8}).to_dict()
+  Check(Neutral == {"updatesUntilIdle": 8, "continued": []}, f"Unexpected: {Neutral}")
+  Engine.Step(1)
+  Check(GetInput(Engine).Pressed == (), f"A stick in the deadzone is held: {GetInput(Engine)}")
   return {"startX": StartX, "positions": Runs[0]}
 
 
@@ -274,7 +281,10 @@ def CheckPlayerInput(Engine: EngineSession) -> dict[str, Any]:
   Send(Engine, Hold("A", 10))
   Engine.Step(1)
   Released = Engine.Client.release_input()
-  Check(Released.Owner == "releasing" and Released.Pressed == ("A",), f"Unexpected: {Released}")
+  Check(
+    Released.Owner == "releasing" and Released.Pressed == ("A",) and Released.RemainingUpdates == 1,
+    f"Unexpected: {Released}",
+  )
   Engine.Step(1)
   Check(GetInput(Engine).Owner == "human", "The input did not return to the player.")
   BeforePlayer = GetPawnX(Engine)

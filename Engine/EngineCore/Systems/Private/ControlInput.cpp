@@ -180,6 +180,9 @@ void ApplyItem(FInputState& State, const FInputDefinition& Definition, const FIn
       State.GamepadButtons[Definition.Index] = true;
       break;
     case EInputKind::GamepadStick:
+      State.GamepadAxes[Definition.Index] =
+          GamepadDevice::ApplyStickDeadzone(static_cast<float>(*Item.Value));
+      break;
     case EInputKind::GamepadTrigger:
       State.GamepadAxes[Definition.Index] = static_cast<float>(*Item.Value);
       break;
@@ -306,7 +309,10 @@ nlohmann::json FControlInput::Send(std::span<const FInputItem> Items, bool Physi
   Schedule.assign(Items.begin(), Items.end());
   ScheduleLength = Held.empty() ? 0 : 1;
   for (const FInputItem& Item : Schedule) {
-    const int64_t ReleaseUpdate = IsMomentary(FindDefinition(Item.Input)->Kind) ? 0 : 1;
+    const FInputDefinition& Definition = *FindDefinition(Item.Input);
+    FInputState Applied;
+    ApplyItem(Applied, Definition, Item);
+    const int64_t ReleaseUpdate = IsHeld(Applied, Definition) ? 1 : 0;
     ScheduleLength = (std::max)(ScheduleLength, GetEnd(Item) + ReleaseUpdate);
   }
   NextUpdate = 0;
@@ -396,14 +402,18 @@ const FInputState* FControlInput::Advance(const FInputUpdateContext& Context) {
 
 nlohmann::json FControlInput::GetState() const {
   const char* OwnerName = "human";
-  if (Owner == EOwner::Control) OwnerName = "control";
-  if (Owner == EOwner::Releasing) OwnerName = "releasing";
+  int64_t RemainingUpdates = 0;
+  if (Owner == EOwner::Control) {
+    OwnerName = "control";
+    RemainingUpdates = ScheduleLength - NextUpdate + (ReleaseBeforeSchedule ? 1 : 0);
+  } else if (Owner == EOwner::Releasing) {
+    OwnerName = "releasing";
+    RemainingUpdates = 1;
+  }
   return {
       {"owner", OwnerName},
       {"startedUpdate", StartedUpdate ? nlohmann::json(*StartedUpdate) : nlohmann::json(nullptr)},
-      {"remainingUpdates",
-       Owner == EOwner::Control ? ScheduleLength - NextUpdate + (ReleaseBeforeSchedule ? 1 : 0)
-                                : 0},
+      {"remainingUpdates", RemainingUpdates},
       {"pressed", GetHeldNames(State)}
   };
 }

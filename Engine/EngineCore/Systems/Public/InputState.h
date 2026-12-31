@@ -15,7 +15,7 @@ struct FInputState {
   std::array<bool, InputKeyCount> Keys{};
   std::array<bool, InputMouseButtonCount> MouseButtons{};
   std::array<bool, InputGamepadButtonCount> GamepadButtons{};
-  std::array<float, InputGamepadAxisCount> GamepadAxes{};  ///< 遊び（デッドゾーン）を通す前の値
+  std::array<float, InputGamepadAxisCount> GamepadAxes{};  ///< ゲームに届く値（遊びを通した後）
   int MouseX = 960;
   int MouseY = 540;
   int PreviousMouseX = 960;

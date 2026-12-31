@@ -68,13 +68,13 @@ void GamepadDevice::Update() {
   }
 
   ImplPtr->Axes[static_cast<int>(AxisID::LeftX)] =
-      ApplyDeadzone(GetGamepadAxisMovement(ImplPtr->GamepadIndex, GAMEPAD_AXIS_LEFT_X), 0.2f);
+      ApplyStickDeadzone(GetGamepadAxisMovement(ImplPtr->GamepadIndex, GAMEPAD_AXIS_LEFT_X));
   ImplPtr->Axes[static_cast<int>(AxisID::LeftY)] =
-      ApplyDeadzone(GetGamepadAxisMovement(ImplPtr->GamepadIndex, GAMEPAD_AXIS_LEFT_Y), 0.2f);
+      ApplyStickDeadzone(GetGamepadAxisMovement(ImplPtr->GamepadIndex, GAMEPAD_AXIS_LEFT_Y));
   ImplPtr->Axes[static_cast<int>(AxisID::RightX)] =
-      ApplyDeadzone(GetGamepadAxisMovement(ImplPtr->GamepadIndex, GAMEPAD_AXIS_RIGHT_X), 0.2f);
+      ApplyStickDeadzone(GetGamepadAxisMovement(ImplPtr->GamepadIndex, GAMEPAD_AXIS_RIGHT_X));
   ImplPtr->Axes[static_cast<int>(AxisID::RightY)] =
-      ApplyDeadzone(GetGamepadAxisMovement(ImplPtr->GamepadIndex, GAMEPAD_AXIS_RIGHT_Y), 0.2f);
+      ApplyStickDeadzone(GetGamepadAxisMovement(ImplPtr->GamepadIndex, GAMEPAD_AXIS_RIGHT_Y));
   ImplPtr->Axes[static_cast<int>(AxisID::LeftTrigger)] =
       NormalizeTrigger(GetGamepadAxisMovement(ImplPtr->GamepadIndex, GAMEPAD_AXIS_LEFT_TRIGGER));
   ImplPtr->Axes[static_cast<int>(AxisID::RightTrigger)] =
@@ -85,10 +85,6 @@ void GamepadDevice::UpdateFromControl(const FInputState& State) {
   ImplPtr->PreviousButtons = ImplPtr->Buttons;
   ImplPtr->Buttons = State.GamepadButtons;
   ImplPtr->Axes = State.GamepadAxes;
-  for (const AxisID Axis : {AxisID::LeftX, AxisID::LeftY, AxisID::RightX, AxisID::RightY}) {
-    float& Value = ImplPtr->Axes[static_cast<int>(Axis)];
-    Value = ApplyDeadzone(Value, 0.2f);
-  }
 }
 
 bool GamepadDevice::IsHoldingInput() const {
@@ -127,7 +123,8 @@ float GamepadDevice::GetAxis(int AxisId) const {
   return 0.0f;
 }
 
-float GamepadDevice::ApplyDeadzone(float Value, float Deadzone) {
+float GamepadDevice::ApplyStickDeadzone(float Value) {
+  constexpr float Deadzone = 0.2f;
   Value = std::clamp(Value, -1.0f, 1.0f);
   if (std::abs(Value) < Deadzone) return 0.0f;
   if (Value > 0.0f) return (Value - Deadzone) / (1.0f - Deadzone);
