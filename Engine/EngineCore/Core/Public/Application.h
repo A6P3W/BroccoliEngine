@@ -23,6 +23,8 @@ class BROCCOLI_ENGINE_API Application {
   /// @brief アプリケーションが保持するエンジン更新制御クラスを取得する。
   static FEngineUpdateControl* GetUpdateControl();
   static void* GetImGuiContext();
+  /// @brief Editorの編集画面を表示中かを返す。Editorでもゲームのレベルを開いた後はfalse。
+  static bool IsEditorScreenActive();
   /// @brief 最後に描き終えたフレームの画素を読み取る。メインスレッドのフレームの外で呼ぶ。
   /// @param IncludeEditor trueならEditorのUIを含むウィンドウ全体、falseなら1920x1080のゲーム画面
   static FFrameCaptureResult CaptureFrame(bool IncludeEditor);
@@ -30,7 +32,7 @@ class BROCCOLI_ENGINE_API Application {
  private:
   /// @brief 1フレーム分の各サブシステムおよびWorldの更新処理を行う。
   /// @param DeltaTime
-  /// @param ProcessInput 入力デバイスの更新を行うかどうか（ウィンドウリサイズ中はfalse）
+  /// @param ProcessInput 人の入力を読むかどうか（ウィンドウリサイズ中はfalse）
   /// @return 更新が正常に行われた場合はtrue
   bool EngineUpdate(float DeltaTime, bool ProcessInput);
   /// @brief Control機能のコマンドキューを処理する。
@@ -42,7 +44,7 @@ class BROCCOLI_ENGINE_API Application {
   bool ProcessSceneChanges();
   /// @brief 通常ループおよびウィンドウリサイズ時の1フレーム進行を統括。
   /// @param DeltaTime
-  /// @param ProcessInput 入力デバイスの更新を行うかどうか
+  /// @param ProcessInput 人の入力を読むかどうか
   /// @param CompleteFrame フレーム終了時にOSイベント処理・FPS待機まで行うかどうか
   void Tick(float DeltaTime, bool ProcessInput, bool CompleteFrame);
   bool Draw(bool CompleteFrame);

@@ -1,6 +1,8 @@
 #include "StateProvider.h"
 
 #include "Application.h"
+#include "ControlInput.h"
+#include "InputManager.h"
 
 FAutomationStateProvider CreateAutomationStateProvider(
     FAutomationWorldStateProvider WorldStateProvider
@@ -14,7 +16,8 @@ FAutomationStateProvider CreateAutomationStateProvider(
         {"worldAvailable", WorldState.WorldAvailable},
         {"actorCount", WorldState.ActorCount},
         {"physics3DAvailable", WorldState.Physics3DAvailable},
-        {"physics3DBodyCount", WorldState.Physics3DBodyCount}
+        {"physics3DBodyCount", WorldState.Physics3DBodyCount},
+        {"input", InputManager::GetInstance().GetControlInput().GetState()}
     };
     if (const auto* Control = Application::GetUpdateControl()) State.update(Control->GetState());
     return State;

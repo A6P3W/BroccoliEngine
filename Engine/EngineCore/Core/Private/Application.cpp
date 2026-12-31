@@ -516,6 +516,8 @@ bool Application::ProcessSceneChanges() {
               RequestedHeight
           );
         }
+      } else if (!InitOffscreenBuffer(VirtualWidth, VirtualHeight)) {
+        M_LOG(Warning, "Viewport render texture could not return to the virtual screen size.");
       }
 
       const RenderTexture2D* Buffer = AsRenderTexture(OffscreenBuffer);
@@ -790,10 +792,19 @@ FFrameCaptureResult Application::CaptureGameView() const {
   });
 }
 
-FFrameCaptureResult Application::CaptureEditorWindow() const {
+bool Application::IsEditorScreenActive() {
 #ifdef _EDITOR
   const World* CurrentScene = SceneManager::GetInstance().GetCurrentScene();
-  if (dynamic_cast<const EditorMode*>(CurrentScene->GetGameMode()) == nullptr) {
+  return CurrentScene != nullptr &&
+         dynamic_cast<const EditorMode*>(CurrentScene->GetGameMode()) != nullptr;
+#else
+  return false;
+#endif
+}
+
+FFrameCaptureResult Application::CaptureEditorWindow() const {
+#ifdef _EDITOR
+  if (!IsEditorScreenActive()) {
     return CaptureError(
         EAutomationErrorCode::Conflict,
         "The Editor UI is not shown because the current level replaced the Editor game mode."
