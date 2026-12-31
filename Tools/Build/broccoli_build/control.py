@@ -7,6 +7,7 @@ import ctypes
 import json
 import math
 import os
+import re
 import sys
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
@@ -185,6 +186,41 @@ def JsonOrFloatArgument(Value: str) -> dict[str, object] | float:
     raise argparse.ArgumentTypeError(f"Invalid JSON object or number: '{Value}'") from None
 
 
+INPUT_PATTERN = re.compile(
+  r"(?P<Input>[A-Za-z]+)(?:=(?P<Value>[^:@]+))?(?::(?P<Updates>\d+))?(?:@(?P<At>\d+))?"
+)
+
+
+def InputArgument(Text: str) -> dict[str, object]:
+  """Parse NAME[=VALUE][:UPDATES][@AT] into one send_input item."""
+
+  Match = INPUT_PATTERN.fullmatch(Text)
+  if Match is None:
+    raise argparse.ArgumentTypeError(
+      f"Invalid input '{Text}'. Use NAME[=VALUE][:UPDATES][@AT], for example W:30 or Space:1@10."
+    )
+  Item: dict[str, object] = {"input": Match["Input"]}
+  if Match["At"] is not None:
+    Item["at"] = int(Match["At"])
+  if Match["Updates"] is not None:
+    Item["updates"] = int(Match["Updates"])
+  if Match["Value"] is not None:
+    try:
+      if Match["Input"] == "MousePosition":
+        X, Y = Match["Value"].split(",")
+        Item.update(x=int(X), y=int(Y))
+      else:
+        Value = float(Match["Value"])
+        if not math.isfinite(Value):
+          raise ValueError
+        Item["value"] = Value
+    except ValueError:
+      raise argparse.ArgumentTypeError(
+        f"Invalid value in '{Text}'. Use a number, or X,Y integers for MousePosition."
+      ) from None
+  return Item
+
+
 def CreateParser() -> argparse.ArgumentParser:
   """Create the control command parser without any transport logic."""
 
@@ -207,7 +243,7 @@ def CreateParser() -> argparse.ArgumentParser:
     description=(
       "Get current engine scene, FPS, physics, and update control state "
       "(engineUpdate, engineStopped, stepping, stepDeltaTime, completedEngineUpdates, "
-      "sceneGeneration, activeOperationId, levelOperationId, levelTransitionPending)."
+      "sceneGeneration, activeOperationId, levelOperationId, levelTransitionPending, input)."
     ),
   )
   Commands.add_parser(
@@ -434,6 +470,32 @@ def CreateParser() -> argparse.ArgumentParser:
   OperationParser.add_argument("OperationId", help="Operation ID returned when the command was accepted")
   AddWaitOptions(OperationParser)
 
+  SendInputParser = Commands.add_parser(
+    "send-input",
+    help="Send keyboard, mouse and gamepad input to the game",
+    description=(
+      "Replace the remaining input schedule. Each input starts AT updates after the next Engine "
+      "update (default: 0), is held for UPDATES updates (default: 1) and is then released. "
+      "The player's own input is ignored until release-input, or until 1800 running updates after "
+      "the schedule ends."
+    ),
+  )
+  SendInputParser.add_argument(
+    "Inputs",
+    nargs="*",
+    type=InputArgument,
+    metavar="NAME[=VALUE][:UPDATES][@AT]",
+    help=(
+      'e.g. "W:30" "Space:1@10" "MousePosition=960,540" "MouseWheel=-1" "GamepadLeftX=0.8:30"; '
+      "omit all inputs to release everything"
+    ),
+  )
+  Commands.add_parser(
+    "release-input",
+    help="Return the game input to the player",
+    description="Drop the input schedule, release everything and return the input to the player.",
+  )
+
   ScreenshotParser = Commands.add_parser(
     "screenshot",
     help="Save the last drawn frame as a PNG",
@@ -572,6 +634,8 @@ def Dispatch(Client: ControlClient, Arguments: argparse.Namespace) -> Mapping[st
     "system-call": lambda: Client.execute_system_command(
       Arguments.command_name, Arguments=Arguments.arguments
     ).to_dict(),
+    "send-input": lambda: Client.send_input(Arguments.Inputs).to_dict(),
+    "release-input": lambda: Client.release_input().to_dict(),
     "screenshot": lambda: SaveScreenshot(Client, Arguments.IncludeEditor, Arguments.Output),
     "logs": lambda: Client.get_recent_logs(
       Limit=Arguments.limit,

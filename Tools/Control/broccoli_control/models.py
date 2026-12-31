@@ -16,6 +16,68 @@ LOG_LEVELS = frozenset({"debug", "log", "info", "warning", "error"})
 AUTOMATION_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,127}$")
 
 
+def _is_input_name_list(Value: object) -> bool:
+  return isinstance(Value, list) and all(isinstance(Name, str) and Name for Name in Value)
+
+
+def _is_update_number(Value: object) -> bool:
+  return type(Value) is int and Value >= 0
+
+
+@dataclass(frozen=True, slots=True)
+class InputState:
+  """Who owns the game input and what the control schedule is doing."""
+
+  Owner: str = "human"
+  StartedUpdate: int | None = None
+  RemainingUpdates: int = 0
+  Pressed: tuple[str, ...] = ()
+
+  @classmethod
+  def from_mapping(Class, Data: object, *, Operation: str) -> InputState:
+    if (
+      not isinstance(Data, Mapping)
+      or Data.get("owner") not in ("human", "control", "releasing")
+      or "startedUpdate" not in Data
+      or not (Data["startedUpdate"] is None or _is_update_number(Data["startedUpdate"]))
+      or not _is_update_number(Data.get("remainingUpdates"))
+      or not _is_input_name_list(Data.get("pressed"))
+    ):
+      raise InvalidEngineResponse("Invalid input state.", Operation=Operation)
+    return Class(
+      Data["owner"], Data["startedUpdate"], Data["remainingUpdates"], tuple(Data["pressed"])
+    )
+
+  def to_dict(Self) -> dict[str, Any]:
+    return {
+      "owner": Self.Owner,
+      "startedUpdate": Self.StartedUpdate,
+      "remainingUpdates": Self.RemainingUpdates,
+      "pressed": list(Self.Pressed),
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class InputSchedule:
+  """An input schedule accepted by the engine."""
+
+  UpdatesUntilIdle: int
+  Continued: tuple[str, ...]
+
+  @classmethod
+  def from_mapping(Class, Data: object, *, Operation: str) -> InputSchedule:
+    if (
+      not isinstance(Data, Mapping)
+      or not _is_update_number(Data.get("updatesUntilIdle"))
+      or not _is_input_name_list(Data.get("continued"))
+    ):
+      raise InvalidEngineResponse("Invalid input schedule.", Operation=Operation)
+    return Class(Data["updatesUntilIdle"], tuple(Data["continued"]))
+
+  def to_dict(Self) -> dict[str, Any]:
+    return {"updatesUntilIdle": Self.UpdatesUntilIdle, "continued": list(Self.Continued)}
+
+
 @dataclass(frozen=True, slots=True)
 class EngineState:
   """Validated state returned by GET /api/v1/state."""
@@ -36,6 +98,7 @@ class EngineState:
   ActiveOperationId: str = ""
   LevelOperationId: str = ""
   LevelTransitionPending: bool = False
+  Input: InputState = InputState()
 
   @classmethod
   def from_mapping(
@@ -142,6 +205,11 @@ class EngineState:
       ActiveOperationId=Data.get("activeOperationId", ""),
       LevelOperationId=Data.get("levelOperationId", ""),
       LevelTransitionPending=Data.get("levelTransitionPending", False),
+      Input=(
+        InputState.from_mapping(Data["input"], Operation=Operation)
+        if "input" in Data
+        else InputState()
+      ),
     )
 
   def to_dict(Self) -> dict[str, Any]:
@@ -162,6 +230,7 @@ class EngineState:
       "activeOperationId": Self.ActiveOperationId,
       "levelOperationId": Self.LevelOperationId,
       "levelTransitionPending": Self.LevelTransitionPending,
+      "input": Self.Input.to_dict(),
     }
 
 

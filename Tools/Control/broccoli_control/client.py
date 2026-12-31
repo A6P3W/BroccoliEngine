@@ -6,7 +6,7 @@ import json
 import logging
 import math
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 import httpx
@@ -35,6 +35,8 @@ from .models import (
   DestroyActorResult,
   EngineOperation,
   EngineState,
+  InputSchedule,
+  InputState,
   LevelList,
   RecentLogs,
   Screenshot,
@@ -303,6 +305,24 @@ class ControlClient:
       raise ValueError("Count must be an integer between 1 and 1000000.")
     Result = Self.execute_system_command("step_engine_update", {"count": Count})
     return EngineOperation.from_mapping(Result.Result, Operation="step engine update")
+
+  def send_input(Self, Inputs: Iterable[Mapping[str, Any]]) -> InputSchedule:
+    """Replace the remaining input schedule. An empty schedule releases everything.
+
+    Each item has "input" and optional "at", "updates", "value", "x" and "y".
+    The engine validates names and ranges. Check get_state().Input before sending
+    again after a lost response; this method never resends.
+    """
+
+    Body = {"inputs": [dict(Item) for Item in Inputs]}
+    Result = Self.execute_system_command("send_input", Body)
+    return InputSchedule.from_mapping(Result.Result, Operation="send input")
+
+  def release_input(Self) -> InputState:
+    """Release everything and return the game input to the player."""
+
+    Result = Self.execute_system_command("release_input")
+    return InputState.from_mapping(Result.Result, Operation="release input")
 
   def spawn_actor(
     Self,

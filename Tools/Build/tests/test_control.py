@@ -47,6 +47,14 @@ class FakeControlClient:
     Self.Calls.append(("step_engine_update", (Count,), {}))
     return FakeResult({"operationId": "9", "requestedCount": Count})
 
+  def send_input(Self, Inputs: list[dict[str, object]]) -> FakeResult:
+    Self.Calls.append(("send_input", (Inputs,), {}))
+    return FakeResult({"updatesUntilIdle": 31, "continued": []})
+
+  def release_input(Self) -> FakeResult:
+    Self.Calls.append(("release_input", (), {}))
+    return FakeResult({"owner": "releasing"})
+
   def capture_screenshot(Self, *, IncludeEditor: bool) -> Screenshot:
     Self.Calls.append(("capture_screenshot", (), {"IncludeEditor": IncludeEditor}))
     return Screenshot(b"png", 1920, 1080, 30)
@@ -121,6 +129,58 @@ def TestUpdateOperationCommandsDispatchThroughControlClient() -> None:
     ("step_engine_update", (3,), {}),
     ("get_operation_status", ("9",), {}),
   ]
+
+
+def TestInputCommandsDispatchThroughControlClient() -> None:
+  Client = FakeControlClient()
+  Parser = control.CreateParser()
+  Sent = Parser.parse_args(
+    [
+      "send-input",
+      "W:30",
+      "Space:1@10",
+      "F",
+      "MousePosition=960,540@3",
+      "MouseWheel=-1",
+      "GamepadLeftX=-0.5:30@5",
+    ]
+  )
+
+  assert control.Dispatch(Client, Sent) == {  # type: ignore[arg-type]
+    "updatesUntilIdle": 31,
+    "continued": [],
+  }
+  control.Dispatch(Client, Parser.parse_args(["send-input"]))  # type: ignore[arg-type]
+  Released = Parser.parse_args(["release-input"])
+  assert control.Dispatch(Client, Released) == {"owner": "releasing"}  # type: ignore[arg-type]
+  assert Client.Calls == [
+    (
+      "send_input",
+      (
+        [
+          {"input": "W", "updates": 30},
+          {"input": "Space", "at": 10, "updates": 1},
+          {"input": "F"},
+          {"input": "MousePosition", "at": 3, "x": 960, "y": 540},
+          {"input": "MouseWheel", "value": -1.0},
+          {"input": "GamepadLeftX", "at": 5, "updates": 30, "value": -0.5},
+        ],
+      ),
+      {},
+    ),
+    ("send_input", ([],), {}),
+    ("release_input", (), {}),
+  ]
+
+
+@pytest.mark.parametrize(
+  "Text",
+  ["", "W:", "W:-1", "W@", "W:1.5", "W:1:2", "MousePosition=1", "MousePosition=1.5,2", "A=nan"],
+)
+def TestMalformedInputIsRejectedBeforeConnecting(Text: str, capsys) -> None:  # type: ignore[no-untyped-def]
+  with pytest.raises(SystemExit):
+    control.CreateParser().parse_args(["send-input", Text])
+  assert "Invalid" in capsys.readouterr().err
 
 
 def TestRunPrintsCompactJson(monkeypatch, capsys, tmp_path) -> None:  # type: ignore[no-untyped-def]

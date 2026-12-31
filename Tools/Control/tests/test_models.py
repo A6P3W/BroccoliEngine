@@ -140,3 +140,23 @@ def test_recent_logs_reject_inconsistent_count() -> None:
 
   with pytest.raises(InvalidEngineResponse, match="count"):
     RecentLogs.from_mapping({**LOG_DATA, "count": 2}, Operation="test logs")
+
+
+def test_engine_state_reads_the_input_state() -> None:
+  InputData = {"owner": "control", "startedUpdate": None, "remainingUpdates": 31, "pressed": ["W"]}
+  State = EngineState.from_mapping({**STATE_DATA, "input": InputData}, Operation="test state")
+  assert State.Input.Owner == "control"
+  assert State.to_dict()["input"] == InputData
+  assert EngineState.from_mapping(STATE_DATA, Operation="test state").Input.Owner == "human"
+
+
+@pytest.mark.parametrize(
+  "Change",
+  [{"owner": "ai"}, {"startedUpdate": -1}, {"remainingUpdates": True}, {"pressed": [1]}],
+)
+def test_engine_state_rejects_an_invalid_input_state(Change: dict[str, object]) -> None:
+  InputData = {"owner": "human", "startedUpdate": 1, "remainingUpdates": 0, "pressed": []}
+  with pytest.raises(InvalidEngineResponse):
+    EngineState.from_mapping(
+      {**STATE_DATA, "input": {**InputData, **Change}}, Operation="test state"
+    )
