@@ -10,6 +10,8 @@
 #include "BroccoliEngineAPI.h"
 #include "InputState.h"
 
+struct FInputUpdateContext;
+
 /// @brief 予定の1項目。使える項目と範囲は入力の種類で決まり、FControlInput::Sendが検証する。
 struct FInputItem {
   std::string Input;
@@ -18,12 +20,6 @@ struct FInputItem {
   std::optional<double> Value;     ///< ホイールの量、ゲームパッドの軸の値
   std::optional<int64_t> X;
   std::optional<int64_t> Y;
-};
-
-struct FInputUpdateContext {
-  uint64_t UpdateNumber = 0;         ///< これから完了する更新の通算番号
-  bool IsStep = false;               ///< ステップ実行の更新か
-  bool CanReadPhysicalInput = true;  ///< 人の入力を読んでよいか（ウィンドウのリサイズ中はfalse）
 };
 
 /// @brief Controlが送った入力の予定、現在の状態、入力の持ち主（人かControlか）を管理するクラス。

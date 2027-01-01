@@ -11,6 +11,7 @@
 #include "AutomationError.h"
 #include "EngineDefine.h"
 #include "GamePadDevice.h"
+#include "InputManager.h"
 
 namespace {
 enum class EInputKind {

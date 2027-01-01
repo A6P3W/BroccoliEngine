@@ -35,7 +35,6 @@
 
 #include "AutomationSubsystem.h"
 #include "BroccoliRaylib.h"
-#include "ControlInput.h"
 #include "DebugOverlay.h"
 #ifdef _EDITOR
 #include "EditorMode.h"
@@ -493,7 +492,7 @@ bool Application::ProcessSceneChanges() {
   auto& Manager = SceneManager::GetInstance();
   UpdateControl.FailSupersededLevel(Manager.GetPendingRequestId());
   const auto Result = Manager.ProcessSceneChanges();
-  if (Result.Success) InputManager::GetInstance().GetControlInput().Clear();
+  if (Result.Success) InputManager::GetInstance().OnLevelChanged();
   World* CurrentScene = SceneManager::GetInstance().GetCurrentScene();
   if (CurrentScene != nullptr) {
     if (AGameModeBase* CurrentGameMode = CurrentScene->GetGameMode()) {

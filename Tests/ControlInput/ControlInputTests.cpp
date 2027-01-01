@@ -256,14 +256,14 @@ void TestLevelChangeDropsTheScheduleButKeepsControl() {
   Reset();
   Send({Press("W", 10), Press("Space", 1, 5)});
   Advance();
-  Control().Clear();
+  InputManager::GetInstance().OnLevelChanged();
   assert(Control().GetState().at("remainingUpdates") == 1);
   assert(Record(EKey::W, 2) == "R-");
   assert(Record(EKey::Space, 10) == "----------");
   assert(Control().GetState().at("owner") == "control");
 
   Send({Press("W", 10)});
-  Control().Clear();
+  InputManager::GetInstance().OnLevelChanged();
   assert(Record(EKey::W, 3) == "---");
   assert(Control().GetState().at("startedUpdate").is_null());
 }

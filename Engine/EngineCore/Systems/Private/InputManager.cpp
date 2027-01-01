@@ -47,6 +47,8 @@ void InputManager::Update(const FInputUpdateContext& Context) {
   }
 }
 
+void InputManager::OnLevelChanged() { ImplPtr->ControlInput.Clear(); }
+
 bool InputManager::IsHoldingInput() const {
   return std::ranges::any_of(ImplPtr->Devices, &InputDevice::IsHoldingInput);
 }
