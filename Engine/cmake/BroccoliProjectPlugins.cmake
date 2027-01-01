@@ -29,7 +29,21 @@ function(broccoli_configure_project_plugins)
     ${BroccoliBuildToolSources}
   )
 
-  find_program(BROCCOLI_UV_EXECUTABLE NAMES uv REQUIRED)
+  # CMakeUserPresets.json fixes PATH without uv; "uv run" exports its own location as UV.
+  set(BroccoliUvHint "")
+  if(DEFINED ENV{UV})
+    file(TO_CMAKE_PATH "$ENV{UV}" BroccoliUvHint)
+    get_filename_component(BroccoliUvHint "${BroccoliUvHint}" DIRECTORY)
+  endif()
+  find_program(BROCCOLI_UV_EXECUTABLE
+    NAMES uv
+    HINTS ${BroccoliUvHint}
+    PATHS
+      "$ENV{USERPROFILE}/.local/bin"
+      "$ENV{LOCALAPPDATA}/Microsoft/WinGet/Links"
+      "$ENV{LOCALAPPDATA}/Microsoft/WinGet/Packages/astral-sh.uv_Microsoft.Winget.Source_8wekyb3d8bbwe"
+    REQUIRED
+  )
   execute_process(
     COMMAND "${BROCCOLI_UV_EXECUTABLE}" run --project "${BroccoliBuildToolsDirectory}" --frozen
             python -m broccoli_build generate-plugins --project-dir "${BROCCOLI_PROJECT_ROOT}"
