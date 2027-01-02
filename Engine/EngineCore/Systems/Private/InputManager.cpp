@@ -107,7 +107,7 @@ void InputManager::ReturnToHuman(const IInputSource& Source) {
 FInputTurn InputManager::GetTurn(const IInputSource& Source) const {
   return {
       .Active = ImplPtr->ControlSource == &Source,
-      .LastFromSource = ImplPtr->LastReadTurn && *ImplPtr->LastReadTurn != HumanTurn,
+      .LastFromControl = ImplPtr->LastReadTurn && *ImplPtr->LastReadTurn != HumanTurn,
       .NeedsRelease = ImplPtr->NeedsRelease(),
       .LastState = ImplPtr->LastState,
   };

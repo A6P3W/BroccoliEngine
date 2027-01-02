@@ -8,11 +8,11 @@
 
 class IInputSource;
 
-/// @brief 問い合わせた入力元から見た今の番。
+/// @brief 今の番と、最後に渡した状態。
 struct FInputTurn {
-  bool Active = false;          ///< 今その入力元の番か
-  bool LastFromSource = false;  ///< 最後に渡した状態が、その入力元のものか
-  bool NeedsRelease = false;    ///< 次の更新で、前の番の入力を離すか
+  bool Active = false;           ///< 今、問い合わせた入力元の番か
+  bool LastFromControl = false;  ///< 最後に渡した状態が、人以外の番のものか
+  bool NeedsRelease = false;     ///< 次の更新で、前の番の入力を離すか
   FInputState LastState;
 };
 

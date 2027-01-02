@@ -397,7 +397,7 @@ nlohmann::json ControlInputSource::GetState() const {
   if (Turn.Active) {
     OwnerName = "control";
     RemainingUpdates = ScheduleLength - NextUpdate + (Turn.NeedsRelease ? 1 : 0);
-  } else if (Turn.LastFromSource && Turn.NeedsRelease) {
+  } else if (Turn.LastFromControl && Turn.NeedsRelease) {
     OwnerName = "releasing";
     RemainingUpdates = 1;
   }
@@ -406,6 +406,6 @@ nlohmann::json ControlInputSource::GetState() const {
       {"startedUpdate", StartedUpdate ? nlohmann::json(*StartedUpdate) : nlohmann::json(nullptr)},
       {"remainingUpdates", RemainingUpdates},
       {"pressed",
-       Turn.LastFromSource ? GetHeldNames(Turn.LastState) : std::vector<std::string_view>{}}
+       Turn.LastFromControl ? GetHeldNames(Turn.LastState) : std::vector<std::string_view>{}}
   };
 }
