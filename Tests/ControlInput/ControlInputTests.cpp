@@ -362,6 +362,19 @@ void TestReleaseIsNotRepeatedWhenTheTurnReturnsDuringResize() {
   assert(Record(EKey::W, 2) == "SP");
 }
 
+void TestMouseStaysWhenControlReturnsWithoutAnUpdateDuringResize() {
+  Reset();
+  Send({Position(100, 200)});
+  Advance();
+  Control().Release();
+  Send({Position(300, 400)});
+  Control().Release();
+  Advance(false, false);
+  assert(Mouse().GetMouseX() == 100 && Mouse().GetMouseY() == 200);
+  assert(Mouse().GetAxis(MouseDevice::MouseX) == 0.0f);
+  assert(Mouse().GetAxis(MouseDevice::MouseY) == 0.0f);
+}
+
 void TestLiveResizeAdvancesTheScheduleWithoutRepeatingEdges() {
   Reset();
   Send({Press("W", 2), Position(100, 100), Amount("MouseWheel", 2.0, 1)});
@@ -633,6 +646,7 @@ int main() {
   TestLevelChangeRestartsTheIdleCountAndKeepsLaterSchedules();
   TestSourceCanBeDestroyedAfterReturningTheTurn();
   TestReleaseIsNotRepeatedWhenTheTurnReturnsDuringResize();
+  TestMouseStaysWhenControlReturnsWithoutAnUpdateDuringResize();
   TestLiveResizeAdvancesTheScheduleWithoutRepeatingEdges();
   TestMouseAndGamepadValues();
   TestStickInsideTheDeadzoneIsNotHeld();
