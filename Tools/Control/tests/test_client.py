@@ -243,6 +243,63 @@ def test_step_engine_update_executes_registered_system_command() -> None:
   assert Operation.IsTerminal
 
 
+def run_system_command(Name: str, Body: object, Result: object, Call: Callable):
+  def handler(Request: httpx.Request) -> httpx.Response:
+    assert Request.method == "POST"
+    assert Request.url == f"http://127.0.0.1:39100/api/v1/system/commands/{Name}"
+    assert json.loads(Request.content) == Body
+    return json_response(200, {"success": True, "data": {"commandName": Name, "result": Result}})
+
+  with ControlClient(ControlConfig(), Transport=httpx.MockTransport(handler)) as Client:
+    return Call(Client)
+
+
+def test_send_input_replaces_the_schedule() -> None:
+  Inputs = [{"input": "W", "updates": 30}, {"input": "MousePosition", "x": 960, "y": 540}]
+  Schedule = run_system_command(
+    "send_input",
+    {"inputs": Inputs},
+    {"updatesUntilIdle": 31, "continued": ["W"]},
+    lambda Client: Client.send_input(Inputs),
+  )
+  assert Schedule.UpdatesUntilIdle == 31
+  assert Schedule.Continued == ("W",)
+
+
+def test_release_input_returns_the_input_state() -> None:
+  Released = run_system_command(
+    "release_input",
+    {},
+    {"owner": "releasing", "startedUpdate": 1201, "remainingUpdates": 0, "pressed": ["W"]},
+    lambda Client: Client.release_input(),
+  )
+  assert Released.Owner == "releasing"
+  assert Released.StartedUpdate == 1201
+  assert Released.Pressed == ("W",)
+
+
+@pytest.mark.parametrize("Result", [None, {}, {"updatesUntilIdle": -1, "continued": []}])
+def test_send_input_rejects_invalid_success_responses(Result: object) -> None:
+  with pytest.raises(InvalidEngineResponse):
+    run_system_command("send_input", {"inputs": []}, Result, lambda Client: Client.send_input([]))
+
+
+def test_send_input_failure_preserves_the_engine_reason() -> None:
+  def handler(_: httpx.Request) -> httpx.Response:
+    return json_response(
+      400,
+      {
+        "success": False,
+        "error": {"code": "INVALID_ARGUMENT", "message": "inputs[0] 'Jump': unknown input name."},
+      },
+    )
+
+  with ControlClient(ControlConfig(), Transport=httpx.MockTransport(handler)) as Client:
+    with pytest.raises(EngineApiError, match="unknown input name") as ErrorInfo:
+      Client.send_input([{"input": "Jump"}])
+  assert ErrorInfo.value.HttpStatus == 400
+
+
 def test_get_operation_status_uses_command_and_rejects_mismatched_identity() -> None:
   def handler(Request: httpx.Request) -> httpx.Response:
     assert Request.method == "POST"

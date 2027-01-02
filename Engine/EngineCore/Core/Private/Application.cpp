@@ -446,7 +446,7 @@ bool Application::Run() {
   auto& Input = InputManager::GetInstance();
   Input.AddDevice(std::make_unique<KeyboardDevice>());
   Input.AddDevice(std::make_unique<MouseDevice>());
-  Input.AddDevice(std::make_unique<GamepadDevice>(1));
+  Input.AddDevice(std::make_unique<GamepadDevice>());
   ProcessSceneChanges();
   InitializeAutomation();
 
@@ -514,6 +514,8 @@ bool Application::ProcessSceneChanges() {
               RequestedHeight
           );
         }
+      } else if (!InitOffscreenBuffer(VirtualWidth, VirtualHeight)) {
+        M_LOG(Warning, "Viewport render texture could not return to the virtual screen size.");
       }
 
       const RenderTexture2D* Buffer = AsRenderTexture(OffscreenBuffer);
@@ -600,16 +602,12 @@ bool Application::EngineUpdate(float FrameDeltaTime, bool ProcessInput) {
 #if !defined(_RELEASE)
   PerformanceOverlay.EndSection(EPerformanceSection::Network);
 #endif
-  if (ProcessInput) {
 #if !defined(_RELEASE)
-    PerformanceOverlay.BeginSection(EPerformanceSection::Input);
+  PerformanceOverlay.BeginSection(EPerformanceSection::Input);
 #endif
-    InputManager::GetInstance().Update();
+  InputManager::GetInstance().Update(ProcessInput);
 #if !defined(_RELEASE)
-    PerformanceOverlay.EndSection(EPerformanceSection::Input);
-#endif
-  }
-#if !defined(_RELEASE)
+  PerformanceOverlay.EndSection(EPerformanceSection::Input);
   PerformanceOverlay.BeginSection(EPerformanceSection::Http);
 #endif
   HttpManager::GetInstance().Update();
@@ -788,10 +786,19 @@ FFrameCaptureResult Application::CaptureGameView() const {
   });
 }
 
-FFrameCaptureResult Application::CaptureEditorWindow() const {
+bool Application::IsEditorScreenActive() {
 #ifdef _EDITOR
   const World* CurrentScene = SceneManager::GetInstance().GetCurrentScene();
-  if (dynamic_cast<const EditorMode*>(CurrentScene->GetGameMode()) == nullptr) {
+  return CurrentScene != nullptr &&
+         dynamic_cast<const EditorMode*>(CurrentScene->GetGameMode()) != nullptr;
+#else
+  return false;
+#endif
+}
+
+FFrameCaptureResult Application::CaptureEditorWindow() const {
+#ifdef _EDITOR
+  if (!IsEditorScreenActive()) {
     return CaptureError(
         EAutomationErrorCode::Conflict,
         "The Editor UI is not shown because the current level replaced the Editor game mode."

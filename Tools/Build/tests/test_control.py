@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -46,6 +47,14 @@ class FakeControlClient:
   def step_engine_update(Self, Count: int) -> FakeResult:
     Self.Calls.append(("step_engine_update", (Count,), {}))
     return FakeResult({"operationId": "9", "requestedCount": Count})
+
+  def send_input(Self, Inputs: list[dict[str, object]]) -> FakeResult:
+    Self.Calls.append(("send_input", (Inputs,), {}))
+    return FakeResult({"updatesUntilIdle": 31, "continued": []})
+
+  def release_input(Self) -> FakeResult:
+    Self.Calls.append(("release_input", (), {}))
+    return FakeResult({"owner": "releasing"})
 
   def capture_screenshot(Self, *, IncludeEditor: bool) -> Screenshot:
     Self.Calls.append(("capture_screenshot", (), {"IncludeEditor": IncludeEditor}))
@@ -121,6 +130,58 @@ def TestUpdateOperationCommandsDispatchThroughControlClient() -> None:
     ("step_engine_update", (3,), {}),
     ("get_operation_status", ("9",), {}),
   ]
+
+
+def TestInputCommandsDispatchThroughControlClient() -> None:
+  Client = FakeControlClient()
+  Parser = control.CreateParser()
+  Sent = Parser.parse_args(
+    [
+      "send-input",
+      "W:30",
+      "Space:1@10",
+      "F",
+      "MousePosition=960,540@3",
+      "MouseWheel=-1",
+      "GamepadLeftX=-0.5:30@5",
+    ]
+  )
+
+  assert control.Dispatch(Client, Sent) == {  # type: ignore[arg-type]
+    "updatesUntilIdle": 31,
+    "continued": [],
+  }
+  control.Dispatch(Client, Parser.parse_args(["send-input"]))  # type: ignore[arg-type]
+  Released = Parser.parse_args(["release-input"])
+  assert control.Dispatch(Client, Released) == {"owner": "releasing"}  # type: ignore[arg-type]
+  assert Client.Calls == [
+    (
+      "send_input",
+      (
+        [
+          {"input": "W", "updates": 30},
+          {"input": "Space", "at": 10, "updates": 1},
+          {"input": "F"},
+          {"input": "MousePosition", "at": 3, "x": 960, "y": 540},
+          {"input": "MouseWheel", "value": -1.0},
+          {"input": "GamepadLeftX", "at": 5, "updates": 30, "value": -0.5},
+        ],
+      ),
+      {},
+    ),
+    ("send_input", ([],), {}),
+    ("release_input", (), {}),
+  ]
+
+
+@pytest.mark.parametrize(
+  "Text",
+  ["", "W:", "W:-1", "W@", "W:1.5", "W:1:2", "MousePosition=1", "MousePosition=1.5,2", "A=nan"],
+)
+def TestMalformedInputIsRejectedBeforeConnecting(Text: str, capsys) -> None:  # type: ignore[no-untyped-def]
+  with pytest.raises(SystemExit):
+    control.CreateParser().parse_args(["send-input", Text])
+  assert "Invalid" in capsys.readouterr().err
 
 
 def TestRunPrintsCompactJson(monkeypatch, capsys, tmp_path) -> None:  # type: ignore[no-untyped-def]
@@ -292,6 +353,30 @@ def TestScreenshotSavesAUniqueFileByDefault(monkeypatch, tmp_path, IncludeEditor
     "completedEngineUpdates": 30,
   }
   assert Client.Calls == [("capture_screenshot", (), {"IncludeEditor": IncludeEditor})] * 2
+
+
+def TestScreenshotWaitsForAnUnusedTimestamp(monkeypatch, tmp_path) -> None:  # type: ignore[no-untyped-def]
+  First = datetime(2026, 12, 31, 12, 0, 0, 1)
+  Times = iter([First, First, First, First.replace(microsecond=2)])
+
+  class CoarseClock:
+    @staticmethod
+    def now() -> datetime:
+      return next(Times)
+
+  monkeypatch.chdir(tmp_path)
+  monkeypatch.setattr(control, "datetime", CoarseClock)
+  Arguments = control.CreateParser().parse_args(["screenshot"])
+
+  Names = [
+    Path(str(control.Dispatch(FakeControlClient(), Arguments)["path"])).name  # type: ignore[arg-type]
+    for _ in range(2)
+  ]
+
+  assert Names == [
+    "20261231-120000-000001-game.png",
+    "20261231-120000-000002-game.png",
+  ]
 
 
 def TestScreenshotWritesTheRequestedPath(monkeypatch, tmp_path) -> None:  # type: ignore[no-untyped-def]

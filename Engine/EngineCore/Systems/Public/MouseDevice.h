@@ -12,7 +12,7 @@ class BROCCOLI_ENGINE_API MouseDevice : public InputDevice {
 
   enum AxisID { Wheel = 0, MouseX, MouseY };
 
-  void Update() override;
+  void Update(const FInputState& State) override;
   EInputDeviceType GetDeviceType() const override { return EInputDeviceType::Mouse; }
   bool HasInputThisFrame() const override;
   bool GetPressStart(int Code) const override;

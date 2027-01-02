@@ -1,11 +1,12 @@
 #include "StateProvider.h"
 
 #include "Application.h"
+#include "ControlInputSource.h"
 
 FAutomationStateProvider CreateAutomationStateProvider(
-    FAutomationWorldStateProvider WorldStateProvider
+    FAutomationWorldStateProvider WorldStateProvider, const ControlInputSource& ControlInput
 ) {
-  return [WorldStateProvider = std::move(WorldStateProvider)]() {
+  return [WorldStateProvider = std::move(WorldStateProvider), &ControlInput]() {
     const FAutomationWorldStateSnapshot WorldState = WorldStateProvider();
     nlohmann::json State = {
         {"sceneName", WorldState.SceneName},
@@ -14,7 +15,8 @@ FAutomationStateProvider CreateAutomationStateProvider(
         {"worldAvailable", WorldState.WorldAvailable},
         {"actorCount", WorldState.ActorCount},
         {"physics3DAvailable", WorldState.Physics3DAvailable},
-        {"physics3DBodyCount", WorldState.Physics3DBodyCount}
+        {"physics3DBodyCount", WorldState.Physics3DBodyCount},
+        {"input", ControlInput.GetState()}
     };
     if (const auto* Control = Application::GetUpdateControl()) State.update(Control->GetState());
     return State;

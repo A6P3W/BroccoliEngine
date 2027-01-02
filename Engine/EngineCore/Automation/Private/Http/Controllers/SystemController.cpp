@@ -112,7 +112,8 @@ FAutomationHttpResponse FAutomationSystemController::ExecuteSystemCommand(
           const bool IsExecutionControlCommand =
               CommandNameText == "stop_engine_update" || CommandNameText == "start_engine_update" ||
               CommandNameText == "step_engine_update" || CommandNameText == "operation_status" ||
-              CommandNameText == "open_level_by_id" || CommandNameText == "open_level_by_path";
+              CommandNameText == "open_level_by_id" || CommandNameText == "open_level_by_path" ||
+              CommandNameText == "send_input" || CommandNameText == "release_input";
           if (IsExecutionControlCommand && Result.is_object() && Result.contains("success") &&
               !Result.value("success", true)) {
             return Result;

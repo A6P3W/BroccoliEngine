@@ -7,12 +7,12 @@ enum class AxisID { LeftX, LeftY, RightX, RightY, LeftTrigger, RightTrigger };
 
 class BROCCOLI_ENGINE_API GamepadDevice : public InputDevice {
  public:
-  explicit GamepadDevice(int PadIndex);
+  GamepadDevice();
   ~GamepadDevice() override;
   GamepadDevice(const GamepadDevice&) = delete;
   GamepadDevice& operator=(const GamepadDevice&) = delete;
 
-  void Update() override;
+  void Update(const FInputState& State) override;
   EInputDeviceType GetDeviceType() const override { return EInputDeviceType::Gamepad; }
   bool HasInputThisFrame() const override;
   bool GetPressStart(int Code) const override;
@@ -27,8 +27,6 @@ class BROCCOLI_ENGINE_API GamepadDevice : public InputDevice {
   bool GetRelease(EGamepadButton Button) const { return GetRelease(static_cast<int>(Button)); }
 
  private:
-  static float ApplyDeadzone(float Value, float Deadzone);
-
   struct Impl;
   Impl* ImplPtr = nullptr;
 };
