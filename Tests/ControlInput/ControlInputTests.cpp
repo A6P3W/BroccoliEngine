@@ -1,8 +1,11 @@
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "BroccoliRaylib.h"
@@ -20,7 +23,11 @@ struct FPhysicalInput {
   std::set<int> GamepadButtons;
   float Wheel = 0.0f;
   Vector2 MousePosition{};
+  int ScreenWidth = 1920;
+  int ScreenHeight = 1080;
+  bool GamepadConnected = true;
   float LeftX = 0.0f;
+  std::map<int, float> OtherAxes;  ///< 省略時は、スティックが0、トリガーが-1（離した状態）
 };
 FPhysicalInput Physical;
 }  // namespace
@@ -30,12 +37,13 @@ bool IsKeyDown(int Key) { return Physical.Keys.contains(Key); }
 bool IsMouseButtonDown(int Button) { return Physical.MouseButtons.contains(Button); }
 float GetMouseWheelMove(void) { return Physical.Wheel; }
 Vector2 GetMousePosition(void) { return Physical.MousePosition; }
-int GetScreenWidth(void) { return 1920; }
-int GetScreenHeight(void) { return 1080; }
-bool IsGamepadAvailable(int Gamepad) { return Gamepad == 0; }
+int GetScreenWidth(void) { return Physical.ScreenWidth; }
+int GetScreenHeight(void) { return Physical.ScreenHeight; }
+bool IsGamepadAvailable(int Gamepad) { return Gamepad == 0 && Physical.GamepadConnected; }
 bool IsGamepadButtonDown(int, int Button) { return Physical.GamepadButtons.contains(Button); }
 float GetGamepadAxisMovement(int, int Axis) {
   if (Axis == GAMEPAD_AXIS_LEFT_X) return Physical.LeftX;
+  if (Physical.OtherAxes.contains(Axis)) return Physical.OtherAxes[Axis];
   return Axis == GAMEPAD_AXIS_LEFT_TRIGGER || Axis == GAMEPAD_AXIS_RIGHT_TRIGGER ? -1.0f : 0.0f;
 }
 }
@@ -385,6 +393,125 @@ void TestInvalidSchedulesChangeNothing() {
   assert(Send({Press("W", 1800)}).at("updatesUntilIdle") == 1801);
 }
 
+/// @brief 起動直後だけの動作なので、ほかのテストより先に実行する。
+void TestFirstPhysicalMouseUpdateMeasuresFromTheRegisteredPosition() {
+  Advance(false, false);
+  assert(Mouse().GetMouseX() == 200 && Mouse().GetMouseY() == 100);
+  assert(Mouse().GetAxis(MouseDevice::MouseX) == 0.0f);
+  Physical.MousePosition = {230, 90};
+  Physical.MouseButtons = {MOUSE_BUTTON_LEFT};
+  Advance(false);
+  assert(Mouse().GetMouseX() == 230 && Mouse().GetMouseY() == 90);
+  assert(Mouse().GetAxis(MouseDevice::MouseX) == 30.0f);
+  assert(Mouse().GetAxis(MouseDevice::MouseY) == -10.0f);
+  assert(Phase(Mouse(), EMouseButton::Left) == 'S');
+}
+
+void TestPhysicalMouse() {
+  Reset();
+  const std::vector<std::pair<int, EMouseButton>> Buttons = {
+      {MOUSE_BUTTON_LEFT, EMouseButton::Left},
+      {MOUSE_BUTTON_RIGHT, EMouseButton::Right},
+      {MOUSE_BUTTON_MIDDLE, EMouseButton::Middle},
+  };
+  for (const auto& [RaylibButton, Button] : Buttons) {
+    std::string Phases;
+    Physical.MouseButtons = {RaylibButton};
+    for (int Index = 0; Index < 4; ++Index) {
+      if (Index == 2) Physical.MouseButtons.clear();
+      Advance();
+      Phases += Phase(Mouse(), Button);
+      for (const auto& [OtherRaylibButton, Other] : Buttons) {
+        if (Other != Button) assert(Phase(Mouse(), Other) == '-');
+      }
+    }
+    assert(Phases == "SPR-");
+  }
+  assert(InputManager::GetInstance().GetLastInputDevice() == EInputDeviceType::Mouse);
+
+  Physical.Wheel = -2.5f;
+  Advance();
+  assert(Mouse().GetAxis(MouseDevice::Wheel) == -2.5f);
+  Physical.Wheel = 0.0f;
+  Advance();
+  assert(Mouse().GetAxis(MouseDevice::Wheel) == 0.0f);
+
+  // 仮想スクリーンは縦横比を保って中央に置かれる（960x740では倍率0.5、上下の余白が100）。
+  Physical.ScreenWidth = 960;
+  Physical.ScreenHeight = 740;
+  Physical.MousePosition = {480, 370};
+  Advance();
+  assert(Mouse().GetMouseX() == 960 && Mouse().GetMouseY() == 540);
+  Physical.MousePosition = {485, 360};
+  Advance();
+  assert(Mouse().GetMouseX() == 970 && Mouse().GetMouseY() == 520);
+  assert(Mouse().GetAxis(MouseDevice::MouseX) == 10.0f);
+  assert(Mouse().GetAxis(MouseDevice::MouseY) == -20.0f);
+  Advance();
+  assert(Mouse().GetAxis(MouseDevice::MouseX) == 0.0f);
+}
+
+void TestPhysicalGamepad() {
+  Reset();
+  const std::vector<int> RaylibButtons = {
+      GAMEPAD_BUTTON_RIGHT_FACE_DOWN,
+      GAMEPAD_BUTTON_RIGHT_FACE_RIGHT,
+      GAMEPAD_BUTTON_RIGHT_FACE_LEFT,
+      GAMEPAD_BUTTON_RIGHT_FACE_UP,
+      GAMEPAD_BUTTON_MIDDLE_RIGHT,
+      GAMEPAD_BUTTON_MIDDLE_LEFT,
+      GAMEPAD_BUTTON_LEFT_FACE_UP,
+      GAMEPAD_BUTTON_LEFT_FACE_DOWN,
+      GAMEPAD_BUTTON_LEFT_FACE_LEFT,
+      GAMEPAD_BUTTON_LEFT_FACE_RIGHT,
+      GAMEPAD_BUTTON_LEFT_TRIGGER_1,
+      GAMEPAD_BUTTON_RIGHT_TRIGGER_1,
+      GAMEPAD_BUTTON_LEFT_THUMB,
+      GAMEPAD_BUTTON_RIGHT_THUMB,
+  };
+  assert(RaylibButtons.size() == static_cast<std::size_t>(EGamepadButton::Count));
+  for (std::size_t Pressed = 0; Pressed < RaylibButtons.size(); ++Pressed) {
+    Physical.GamepadButtons = {RaylibButtons[Pressed]};
+    Advance();
+    for (std::size_t Index = 0; Index < RaylibButtons.size(); ++Index) {
+      assert(Gamepad().GetPressing(static_cast<int>(Index)) == (Index == Pressed));
+    }
+  }
+  assert(InputManager::GetInstance().GetLastInputDevice() == EInputDeviceType::Gamepad);
+
+  const auto Axis = [](AxisID Id) { return Gamepad().GetAxis(static_cast<int>(Id)); };
+  Physical.GamepadButtons = {GAMEPAD_BUTTON_RIGHT_FACE_DOWN};
+  Physical.LeftX = 1.0f;
+  Physical.OtherAxes = {
+      {GAMEPAD_AXIS_LEFT_Y, -1.0f},
+      {GAMEPAD_AXIS_RIGHT_X, 0.19f},
+      {GAMEPAD_AXIS_RIGHT_Y, -0.6f},
+      {GAMEPAD_AXIS_LEFT_TRIGGER, 1.0f},
+      {GAMEPAD_AXIS_RIGHT_TRIGGER, 0.0f},
+  };
+  Advance();
+  assert(Axis(AxisID::LeftX) == 1.0f);
+  assert(Axis(AxisID::LeftY) == -1.0f);
+  assert(Axis(AxisID::RightX) == 0.0f);
+  assert(Axis(AxisID::RightY) > -0.51f && Axis(AxisID::RightY) < -0.49f);
+  assert(Axis(AxisID::LeftTrigger) == 1.0f);
+  assert(Axis(AxisID::RightTrigger) == 0.5f);
+  assert(InputManager::GetInstance().IsHoldingInput());
+
+  Advance();
+  assert(Phase(Gamepad(), EGamepadButton::South) == 'P');
+  Physical.GamepadConnected = false;
+  Advance();
+  assert(Phase(Gamepad(), EGamepadButton::South) == 'R');
+  for (int Id = 0; Id < 6; ++Id) assert(Gamepad().GetAxis(Id) == 0.0f);
+  assert(!InputManager::GetInstance().IsHoldingInput());
+  Advance();
+  assert(Phase(Gamepad(), EGamepadButton::South) == '-');
+  Physical.GamepadConnected = true;
+  Advance();
+  assert(Phase(Gamepad(), EGamepadButton::South) == 'S');
+}
+
 void TestWithoutControlThePhysicalInputIsUnchanged() {
   Reset();
   Physical.Keys = {KEY_W};
@@ -396,11 +523,15 @@ void TestWithoutControlThePhysicalInputIsUnchanged() {
 }  // namespace
 
 int main() {
+  Physical.MousePosition = {200, 100};
   InputManager& Input = InputManager::GetInstance();
   Input.AddDevice(std::make_unique<KeyboardDevice>());
   Input.AddDevice(std::make_unique<MouseDevice>());
   Input.AddDevice(std::make_unique<GamepadDevice>(1));
 
+  TestFirstPhysicalMouseUpdateMeasuresFromTheRegisteredPosition();
+  TestPhysicalMouse();
+  TestPhysicalGamepad();
   TestWithoutControlThePhysicalInputIsUnchanged();
   TestScheduleProducesEachEdgeOnce();
   TestReplacementKeepsHeldInputAndReleasesTheRest();
