@@ -10,9 +10,7 @@ class BROCCOLI_ENGINE_API KeyboardDevice : public InputDevice {
   KeyboardDevice(const KeyboardDevice&) = delete;
   KeyboardDevice& operator=(const KeyboardDevice&) = delete;
 
-  void Update() override;
-  void UpdateFromControl(const FInputState& State) override;
-  bool IsHoldingInput() const override;
+  void Update(const FInputState& State) override;
   EInputDeviceType GetDeviceType() const override { return EInputDeviceType::Keyboard; }
   bool HasInputThisFrame() const override;
   bool GetPressStart(int Code) const override;

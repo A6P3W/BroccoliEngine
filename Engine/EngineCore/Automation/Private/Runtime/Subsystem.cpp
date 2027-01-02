@@ -2,6 +2,7 @@
 #include <memory>
 #include <utility>
 
+#include "Application.h"
 #include "AutomationSubsystem.h"
 #include "Http/Controllers/Controllers.h"
 #include "Http/HttpServer.h"
@@ -12,6 +13,7 @@
 #include "Registry/SystemCommandRegistry.h"
 #include "Runtime/BuiltInCommands.h"
 #include "Runtime/CommandQueue.h"
+#include "Runtime/ControlInputSource.h"
 #include "Runtime/ControlRegistration.h"
 #include "Runtime/StateProvider.h"
 #include "World/DiscoveryService.h"
@@ -25,6 +27,7 @@ struct FAutomationSubsystem::FImpl {
       return true;
     }
 
+    ControlInput = std::make_unique<ControlInputSource>(*Application::GetUpdateControl());
     if (!CreateRegistries()) {
       Shutdown();
       return false;
@@ -38,7 +41,7 @@ struct FAutomationSubsystem::FImpl {
     WorldController = std::make_unique<FAutomationWorldController>(
         *HttpRequestExecutor,
         *CommandQueue,
-        CreateAutomationStateProvider(WorldAdapter->CreateWorldStateProvider()),
+        CreateAutomationStateProvider(WorldAdapter->CreateWorldStateProvider(), *ControlInput),
         WorldAdapter->CreateActorListProvider(),
         WorldAdapter->CreateActorProvider(),
         WorldAdapter->CreateActorComponentListProvider(),
@@ -111,7 +114,7 @@ struct FAutomationSubsystem::FImpl {
 
     SystemCommandRegistry = std::make_unique<FAutomationSystemCommandRegistry>();
     try {
-      RegisterAutomationBuiltInCommands(*SystemCommandRegistry);
+      RegisterAutomationBuiltInCommands(*SystemCommandRegistry, *ControlInput);
       SystemCommandRegistry->Freeze();
     } catch (const std::exception& Exception) {
       M_LOG(Log, "Automation system command registration failed: {}", Exception.what());
@@ -125,6 +128,8 @@ struct FAutomationSubsystem::FImpl {
 
   void Update() {
     if (CommandQueue) {
+      // 切り替えの後に届いた予定を消さないよう、コマンドより先に確かめる。
+      ControlInput->DiscardScheduleOnLevelChange();
       CommandQueue->ProcessCommands();
     }
   }
@@ -144,6 +149,7 @@ struct FAutomationSubsystem::FImpl {
     if (HttpServer) {
       HttpServer->Stop();
     }
+    if (ControlInput) ControlInput->Release();
 
     HttpServer.reset();
     ControlRegistration.reset();
@@ -156,6 +162,7 @@ struct FAutomationSubsystem::FImpl {
     HttpRequestExecutor.reset();
     WorldAdapter.reset();
     SystemCommandRegistry.reset();
+    ControlInput.reset();
     FAutomationRegistrationStore::Get().Detach();
     ComponentMethodRegistry.reset();
     MethodRegistry.reset();
@@ -163,6 +170,7 @@ struct FAutomationSubsystem::FImpl {
     CommandQueue.reset();
   }
 
+  std::unique_ptr<ControlInputSource> ControlInput;
   std::unique_ptr<FAutomationCommandQueue> CommandQueue;
   // 変更系のコマンドはフレームの途中で処理されるため、撮影だけは別のキューで描き終えた後に処理する。
   std::unique_ptr<FAutomationCommandQueue> CaptureQueue;

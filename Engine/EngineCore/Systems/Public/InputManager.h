@@ -1,20 +1,22 @@
 #pragma once
-#include <cstdint>
 #include <memory>
 #include <vector>
 
 #include "BroccoliEngineAPI.h"
 #include "InputDevice.h"
+#include "InputState.h"
 
-class FControlInput;
-class KeyboardDevice;
+class IInputSource;
 
-struct FInputUpdateContext {
-  uint64_t UpdateNumber = 0;         ///< これから完了する更新の通算番号
-  bool IsStep = false;               ///< ステップ実行の更新か
-  bool CanReadPhysicalInput = true;  ///< 人の入力を読んでよいか（ウィンドウのリサイズ中はfalse）
+/// @brief 問い合わせた入力元から見た今の番。
+struct FInputTurn {
+  bool Active = false;          ///< 今その入力元の番か
+  bool LastFromSource = false;  ///< 最後に渡した状態が、その入力元のものか
+  bool NeedsRelease = false;    ///< 次の更新で、前の番の入力を離すか
+  FInputState LastState;
 };
 
+/// @brief 人かControlか、だれの番かを決め、その入力元の状態を入力デバイスへ渡すクラス。
 class BROCCOLI_ENGINE_API InputManager {
  private:
   InputManager();
@@ -35,13 +37,19 @@ class BROCCOLI_ENGINE_API InputManager {
     return nullptr;
   }
 
-  /// @brief 入力デバイスを1更新分進める。Controlの操作中は、人の入力の代わりに送られた予定を使う。
-  void Update(const FInputUpdateContext& Context);
-  /// @brief レベルが切り替わったことを伝える。前のレベルに送られた入力の予定を捨てる。
-  void OnLevelChanged();
-  /// @brief いずれかのデバイスに、押されたままの入力があるかを返す。
+  /// @brief 今の番の入力元を読み、入力デバイスを1更新分進める。
+  /// @param CanReadHumanInput 人の入力を読んでよいか（ウィンドウのリサイズ中はfalse）
+  void Update(bool CanReadHumanInput);
+
+  /// @brief 入力元に番を渡す。同じ入力元を続けて指定しても番は変わらない。
+  /// @details 渡した入力元は、番を返すまで消してはいけない。人以外の入力元は同時に1つだけとする。
+  void UseSource(IInputSource& Source);
+  /// @brief その入力元の番のときだけ、人に番を返す。
+  void ReturnToHuman(const IInputSource& Source);
+  FInputTurn GetTurn(const IInputSource& Source) const;
+
+  /// @brief 最後に渡した状態に、押されたままの入力があるかを返す。
   bool IsHoldingInput() const;
-  FControlInput& GetControlInput();
   EInputDeviceType GetLastInputDevice() const;
   bool IsLastInputDevice(EInputDeviceType DeviceType) const;
 

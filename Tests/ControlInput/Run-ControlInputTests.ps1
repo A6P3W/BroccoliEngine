@@ -16,6 +16,7 @@ $TestDirectory = Join-Path $RepositoryRoot "Bin/x64/Debug"
 $TestExecutable = Join-Path $TestDirectory "ControlInputTests.exe"
 
 $IncludeDirectories = @(
+  "Engine/EngineCore/Automation/Private/Runtime",
   "Engine/EngineCore/Core/Public",
   "Engine/EngineCore/Systems/Public",
   "Engine/EngineCore/Systems/Private",
@@ -33,7 +34,10 @@ try {
   & $Compiler @CompilerArguments `
     "Tests/ControlInput/ControlInputTests.cpp" `
     "Engine/EngineCore/Core/Private/AutomationError.cpp" `
-    "Engine/EngineCore/Systems/Private/ControlInput.cpp" `
+    "Engine/EngineCore/Automation/Private/Runtime/ControlInputSource.cpp" `
+    "Engine/EngineCore/Core/Private/EngineUpdateControl.cpp" `
+    "Engine/EngineCore/Systems/Private/HumanInputSource.cpp" `
+    "Engine/EngineCore/Systems/Private/InputState.cpp" `
     "Engine/EngineCore/Systems/Private/InputManager.cpp" `
     "Engine/EngineCore/Systems/Private/InputDevice.cpp" `
     "Engine/EngineCore/Systems/Private/KeyboardDevice.cpp" `

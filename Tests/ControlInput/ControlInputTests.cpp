@@ -9,7 +9,8 @@
 #include <vector>
 
 #include "BroccoliRaylib.h"
-#include "ControlInput.h"
+#include "ControlInputSource.h"
+#include "EngineUpdateControl.h"
 #include "GamePadDevice.h"
 #include "InputManager.h"
 #include "KeyboardDevice.h"
@@ -49,20 +50,39 @@ float GetGamepadAxisMovement(int, int Axis) {
 }
 
 namespace {
-uint64_t LastUpdate = 1200;
+FEngineUpdateControl UpdateControl;
+uint64_t LastUpdate = 0;
+uint64_t LevelRequest = 0;
 
 KeyboardDevice& Keyboard() { return *InputManager::GetInstance().GetDevice<KeyboardDevice>(); }
 MouseDevice& Mouse() { return *InputManager::GetInstance().GetDevice<MouseDevice>(); }
 GamepadDevice& Gamepad() { return *InputManager::GetInstance().GetDevice<GamepadDevice>(); }
-FControlInput& Control() { return InputManager::GetInstance().GetControlInput(); }
+ControlInputSource& Control() {
+  static ControlInputSource Source(UpdateControl);
+  return Source;
+}
 
 void Advance(bool IsStep = true, bool CanReadPhysicalInput = true) {
-  InputManager::GetInstance().Update({++LastUpdate, IsStep, CanReadPhysicalInput});
+  if (IsStep) {
+    if (UpdateControl.IsRunning()) UpdateControl.Stop();
+    UpdateControl.Step(1);
+  } else if (!UpdateControl.IsRunning()) {
+    UpdateControl.Start();
+  }
+  assert(UpdateControl.BeginUpdate());
+  assert(UpdateControl.IsStepUpdate() == IsStep);
+  InputManager::GetInstance().Update(CanReadPhysicalInput);
+  UpdateControl.CompleteUpdate();
+  LastUpdate = UpdateControl.GetCompletedUpdates();
 }
 
-nlohmann::json Send(const std::vector<FInputItem>& Items) {
-  return Control().Send(Items, InputManager::GetInstance().IsHoldingInput());
+/// @brief レベルの切り替えに成功し、Automationが次のコマンドを処理する直前までを再現する。
+void ChangeLevel() {
+  UpdateControl.OnSceneProcessed(++LevelRequest, true);
+  Control().DiscardScheduleOnLevelChange();
 }
+
+nlohmann::json Send(const std::vector<FInputItem>& Items) { return Control().Send(Items); }
 
 FInputItem Press(std::string Input, int64_t Updates = 1, int64_t At = 0) {
   return {.Input = std::move(Input), .At = At, .Updates = Updates};
@@ -264,16 +284,82 @@ void TestLevelChangeDropsTheScheduleButKeepsControl() {
   Reset();
   Send({Press("W", 10), Press("Space", 1, 5)});
   Advance();
-  InputManager::GetInstance().OnLevelChanged();
+  ChangeLevel();
   assert(Control().GetState().at("remainingUpdates") == 1);
   assert(Record(EKey::W, 2) == "R-");
   assert(Record(EKey::Space, 10) == "----------");
   assert(Control().GetState().at("owner") == "control");
 
   Send({Press("W", 10)});
-  InputManager::GetInstance().OnLevelChanged();
+  ChangeLevel();
   assert(Record(EKey::W, 3) == "---");
   assert(Control().GetState().at("startedUpdate").is_null());
+}
+
+void TestPressedExcludesPhysicalInputBeforeTheFirstUpdate() {
+  Reset();
+  Physical.Keys = {KEY_A};
+  Advance();
+  const auto Accepted = Send({Press("W", 2)});
+  assert(Accepted.at("continued").empty());
+  auto State = Control().GetState();
+  assert(State.at("owner") == "control");
+  assert(State.at("pressed").empty());
+  assert(State.at("remainingUpdates") == 4);
+  Advance();
+  State = Control().GetState();
+  assert(Phase(Keyboard(), EKey::A) == 'R');
+  assert(State.at("pressed").empty());
+  Advance();
+  assert(Control().GetState().at("pressed") == nlohmann::json({"W"}));
+}
+
+void TestLevelChangeRestartsTheIdleCountAndKeepsLaterSchedules() {
+  Reset();
+  Send({});
+  Record(EKey::W, 1799, false);
+  ChangeLevel();
+  assert(Control().GetState().at("remainingUpdates") == 0);
+  Record(EKey::W, 1799, false);
+  assert(Control().GetState().at("owner") == "control");
+  Advance(false);
+  assert(Control().GetState().at("owner") == "human");
+
+  Reset();
+  Send({Press("W", 10)});
+  Advance();
+  ChangeLevel();
+  assert(Send({Press("Space", 2)}).at("updatesUntilIdle") == 3);
+  Control().DiscardScheduleOnLevelChange();
+  assert(Record(EKey::Space, 4) == "SPR-");
+}
+
+void TestSourceCanBeDestroyedAfterReturningTheTurn() {
+  Reset();
+  auto Source = std::make_unique<ControlInputSource>(UpdateControl);
+  const std::vector<FInputItem> Items = {Press("W", 10), Position(100, 200)};
+  Source->Send(Items);
+  Advance();
+  assert(Phase(Keyboard(), EKey::W) == 'S');
+  Source->Release();
+  Source.reset();
+  Physical.Keys = {KEY_W};
+  Physical.MousePosition = {700, 800};
+  assert(Record(EKey::W, 3) == "RSP");
+  assert(Mouse().GetMouseX() == 700 && Mouse().GetMouseY() == 800);
+}
+
+void TestReleaseIsNotRepeatedWhenTheTurnReturnsDuringResize() {
+  Reset();
+  Physical.Keys = {KEY_W};
+  Advance();
+  Send({Press("A", 5)});
+  Advance();
+  assert(Phase(Keyboard(), EKey::W) == 'R');
+  Control().Release();
+  assert(Control().GetState().at("owner") == "human");
+  assert(Record(EKey::W, 3, false, false) == "---");
+  assert(Record(EKey::W, 2) == "SP");
 }
 
 void TestLiveResizeAdvancesTheScheduleWithoutRepeatingEdges() {
@@ -527,7 +613,7 @@ int main() {
   InputManager& Input = InputManager::GetInstance();
   Input.AddDevice(std::make_unique<KeyboardDevice>());
   Input.AddDevice(std::make_unique<MouseDevice>());
-  Input.AddDevice(std::make_unique<GamepadDevice>(1));
+  Input.AddDevice(std::make_unique<GamepadDevice>());
 
   TestFirstPhysicalMouseUpdateMeasuresFromTheRegisteredPosition();
   TestPhysicalMouse();
@@ -543,6 +629,10 @@ int main() {
   TestSendWhileReleasingStartsAfterTheRelease();
   TestAutomaticReleaseCountsOnlyRunningUpdatesAfterTheSchedule();
   TestLevelChangeDropsTheScheduleButKeepsControl();
+  TestPressedExcludesPhysicalInputBeforeTheFirstUpdate();
+  TestLevelChangeRestartsTheIdleCountAndKeepsLaterSchedules();
+  TestSourceCanBeDestroyedAfterReturningTheTurn();
+  TestReleaseIsNotRepeatedWhenTheTurnReturnsDuringResize();
   TestLiveResizeAdvancesTheScheduleWithoutRepeatingEdges();
   TestMouseAndGamepadValues();
   TestStickInsideTheDeadzoneIsNotHeld();

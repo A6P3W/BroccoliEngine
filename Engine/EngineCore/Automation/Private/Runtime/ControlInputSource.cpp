@@ -1,4 +1,4 @@
-#include "ControlInput.h"
+#include "ControlInputSource.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,6 +10,7 @@
 
 #include "AutomationError.h"
 #include "EngineDefine.h"
+#include "EngineUpdateControl.h"
 #include "GamePadDevice.h"
 #include "InputManager.h"
 
@@ -181,8 +182,7 @@ void ApplyItem(FInputState& State, const FInputDefinition& Definition, const FIn
       State.GamepadButtons[Definition.Index] = true;
       break;
     case EInputKind::GamepadStick:
-      State.GamepadAxes[Definition.Index] =
-          GamepadDevice::ApplyStickDeadzone(static_cast<float>(*Item.Value));
+      State.GamepadAxes[Definition.Index] = ApplyStickDeadzone(static_cast<float>(*Item.Value));
       break;
     case EInputKind::GamepadTrigger:
       State.GamepadAxes[Definition.Index] = static_cast<float>(*Item.Value);
@@ -210,7 +210,7 @@ std::string DescribeUnknownInput() {
 std::string ValidateItem(const FInputItem& Item) {
   const FInputDefinition* Definition = FindDefinition(Item.Input);
   if (Definition == nullptr) return DescribeUnknownInput();
-  constexpr int64_t Limit = FControlInput::MaxScheduleUpdates;
+  constexpr int64_t Limit = ControlInputSource::MaxScheduleUpdates;
   if (Item.At < 0 || Item.At >= Limit) {
     return std::format("at must be between 0 and {}.", Limit - 1);
   }
@@ -284,7 +284,10 @@ nlohmann::json InvalidArgument(std::string_view Message) {
 }
 }  // namespace
 
-nlohmann::json FControlInput::Send(std::span<const FInputItem> Items, bool PhysicalInputHeld) {
+ControlInputSource::ControlInputSource(const FEngineUpdateControl& InUpdateControl)
+    : UpdateControl(InUpdateControl), SceneGeneration(InUpdateControl.GetSceneGeneration()) {}
+
+nlohmann::json ControlInputSource::Send(std::span<const FInputItem> Items) {
   if (Items.size() > MaxItems) {
     return InvalidArgument(std::format("inputs must not contain more than {} items.", MaxItems));
   }
@@ -297,16 +300,11 @@ nlohmann::json FControlInput::Send(std::span<const FInputItem> Items, bool Physi
     return InvalidArgument(Reason);
   }
 
-  if (Owner == EOwner::Human) {
-    State = {};
-    ReleaseBeforeSchedule = PhysicalInputHeld;
-  } else if (Owner == EOwner::Releasing) {
-    ReleaseBeforeSchedule = true;
-  }
-  Owner = EOwner::Control;
-
+  InputManager& Input = InputManager::GetInstance();
+  Input.UseSource(*this);
+  const FInputTurn Turn = Input.GetTurn(*this);
   const std::vector<std::string_view> Held =
-      ReleaseBeforeSchedule ? std::vector<std::string_view>{} : GetHeldNames(State);
+      Turn.NeedsRelease ? std::vector<std::string_view>{} : GetHeldNames(Turn.LastState);
   Schedule.assign(Items.begin(), Items.end());
   ScheduleLength = Held.empty() ? 0 : 1;
   for (const FInputItem& Item : Schedule) {
@@ -330,84 +328,76 @@ nlohmann::json FControlInput::Send(std::span<const FInputItem> Items, bool Physi
     if (IsHeld(First, *FindDefinition(Name))) Continued.push_back(Name);
   }
   return {
-      {"updatesUntilIdle", ScheduleLength + (ReleaseBeforeSchedule ? 1 : 0)},
+      {"updatesUntilIdle", ScheduleLength + (Turn.NeedsRelease ? 1 : 0)},
       {"continued", std::move(Continued)}
   };
 }
 
-void FControlInput::Release() {
-  if (Owner != EOwner::Control) return;
-  Clear();
-  ScheduleLength = 0;
-  ReleaseBeforeSchedule = false;
-  Owner = DevicesFollowState && !GetHeldNames(State).empty() ? EOwner::Releasing : EOwner::Human;
+void ControlInputSource::Release() {
+  InputManager& Input = InputManager::GetInstance();
+  if (!Input.GetTurn(*this).Active) return;
+  ClearSchedule();
+  Input.ReturnToHuman(*this);
 }
 
-void FControlInput::Clear() {
-  if (Owner != EOwner::Control) return;
+void ControlInputSource::DiscardScheduleOnLevelChange() {
+  const uint64_t Current = UpdateControl.GetSceneGeneration();
+  if (SceneGeneration == Current) return;
+  SceneGeneration = Current;
+  const FInputTurn Turn = InputManager::GetInstance().GetTurn(*this);
+  if (!Turn.Active) return;
+  ClearSchedule();
+  if (!Turn.NeedsRelease && Turn.LastState.IsHolding()) ScheduleLength = 1;
+}
+
+void ControlInputSource::ClearSchedule() {
   Schedule.clear();
-  ScheduleLength = !ReleaseBeforeSchedule && !GetHeldNames(State).empty() ? 1 : 0;
+  ScheduleLength = 0;
   NextUpdate = 0;
   IdleUpdates = 0;
   RecordStart = false;
 }
 
-void FControlInput::ReleaseAll() {
-  FInputState Released;
-  Released.MouseX = Released.PreviousMouseX = State.MouseX;
-  Released.MouseY = Released.PreviousMouseY = State.MouseY;
-  State = Released;
+void ControlInputSource::Restart() {
+  const FInputState Initial;
+  MouseX = Initial.MouseX;
+  MouseY = Initial.MouseY;
 }
 
-void FControlInput::ApplySchedule(int64_t Update) {
-  ReleaseAll();
-  for (const FInputItem& Item : Schedule) {
-    if (Item.At <= Update && Update < GetEnd(Item)) {
-      ApplyItem(State, *FindDefinition(Item.Input), Item);
-    }
-  }
-}
-
-const FInputState* FControlInput::Advance(const FInputUpdateContext& Context) {
-  if (Owner == EOwner::Human) {
-    if (Context.CanReadPhysicalInput) DevicesFollowState = false;
-    if (!DevicesFollowState) return nullptr;
-    // 人の入力を読めない間も「離した瞬間」を繰り返さないよう、離した状態を渡し続ける。
-    ReleaseAll();
-    return &State;
-  }
-
-  DevicesFollowState = true;
-  if (Owner == EOwner::Releasing) {
-    ReleaseAll();
-    Owner = EOwner::Human;
-    return &State;
-  }
-  if (ReleaseBeforeSchedule) {
-    State = {};
-    ReleaseBeforeSchedule = false;
-    return &State;
-  }
+FInputRead ControlInputSource::Read() {
   if (RecordStart) {
-    StartedUpdate = Context.UpdateNumber;
+    StartedUpdate = UpdateControl.GetCompletedUpdates() + 1;
     RecordStart = false;
   }
+  FInputRead Result;
+  FInputState& State = Result.State;
+  State.MouseX = MouseX;
+  State.MouseY = MouseY;
   if (NextUpdate < ScheduleLength) {
-    ApplySchedule(NextUpdate++);
-    return &State;
+    for (const FInputItem& Item : Schedule) {
+      if (Item.At <= NextUpdate && NextUpdate < GetEnd(Item)) {
+        ApplyItem(State, *FindDefinition(Item.Input), Item);
+      }
+    }
+    ++NextUpdate;
+  } else if (!UpdateControl.IsStepUpdate()) {
+    Result.ReturnToHuman = ++IdleUpdates >= IdleUpdatesBeforeRelease;
   }
-  ReleaseAll();
-  if (!Context.IsStep && ++IdleUpdates >= IdleUpdatesBeforeRelease) Owner = EOwner::Human;
-  return &State;
+  State.MouseDeltaX = State.MouseX - MouseX;
+  State.MouseDeltaY = State.MouseY - MouseY;
+  MouseX = State.MouseX;
+  MouseY = State.MouseY;
+  return Result;
 }
 
-nlohmann::json FControlInput::GetState() const {
+nlohmann::json ControlInputSource::GetState() const {
+  const FInputTurn Turn = InputManager::GetInstance().GetTurn(*this);
   const char* OwnerName = "human";
   int64_t RemainingUpdates = 0;
-  if (Owner == EOwner::Control) {
+  if (Turn.Active) {
     OwnerName = "control";
-    RemainingUpdates = ScheduleLength - NextUpdate + (ReleaseBeforeSchedule ? 1 : 0);
-  } else if (Owner == EOwner::Releasing) {
+    RemainingUpdates = ScheduleLength - NextUpdate + (Turn.NeedsRelease ? 1 : 0);
+  } else if (Turn.LastFromSource && Turn.NeedsRelease) {
     OwnerName = "releasing";
     RemainingUpdates = 1;
   }
@@ -415,6 +405,7 @@ nlohmann::json FControlInput::GetState() const {
       {"owner", OwnerName},
       {"startedUpdate", StartedUpdate ? nlohmann::json(*StartedUpdate) : nlohmann::json(nullptr)},
       {"remainingUpdates", RemainingUpdates},
-      {"pressed", GetHeldNames(State)}
+      {"pressed",
+       Turn.LastFromSource ? GetHeldNames(Turn.LastState) : std::vector<std::string_view>{}}
   };
 }

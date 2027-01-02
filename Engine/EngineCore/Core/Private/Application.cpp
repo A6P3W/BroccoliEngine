@@ -446,7 +446,7 @@ bool Application::Run() {
   auto& Input = InputManager::GetInstance();
   Input.AddDevice(std::make_unique<KeyboardDevice>());
   Input.AddDevice(std::make_unique<MouseDevice>());
-  Input.AddDevice(std::make_unique<GamepadDevice>(1));
+  Input.AddDevice(std::make_unique<GamepadDevice>());
   ProcessSceneChanges();
   InitializeAutomation();
 
@@ -492,7 +492,6 @@ bool Application::ProcessSceneChanges() {
   auto& Manager = SceneManager::GetInstance();
   UpdateControl.FailSupersededLevel(Manager.GetPendingRequestId());
   const auto Result = Manager.ProcessSceneChanges();
-  if (Result.Success) InputManager::GetInstance().OnLevelChanged();
   World* CurrentScene = SceneManager::GetInstance().GetCurrentScene();
   if (CurrentScene != nullptr) {
     if (AGameModeBase* CurrentGameMode = CurrentScene->GetGameMode()) {
@@ -606,11 +605,7 @@ bool Application::EngineUpdate(float FrameDeltaTime, bool ProcessInput) {
 #if !defined(_RELEASE)
   PerformanceOverlay.BeginSection(EPerformanceSection::Input);
 #endif
-  InputManager::GetInstance().Update({
-      .UpdateNumber = UpdateControl.GetCompletedUpdates() + 1,
-      .IsStep = UpdateControl.IsStepUpdate(),
-      .CanReadPhysicalInput = ProcessInput,
-  });
+  InputManager::GetInstance().Update(ProcessInput);
 #if !defined(_RELEASE)
   PerformanceOverlay.EndSection(EPerformanceSection::Input);
   PerformanceOverlay.BeginSection(EPerformanceSection::Http);

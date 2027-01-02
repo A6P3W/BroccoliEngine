@@ -4,8 +4,7 @@
 #include <string_view>
 
 #include "Application.h"
-#include "ControlInput.h"
-#include "InputManager.h"
+#include "ControlInputSource.h"
 #include "NetworkTypes.h"
 #include "Registration/SystemCommandBinding.h"
 #include "Registry/SystemCommandRegistry.h"
@@ -47,7 +46,7 @@ std::optional<T> GetOptional(const nlohmann::json& Object, const char* Name) {
   return Found == Object.end() ? std::nullopt : std::optional<T>(Found->get<T>());
 }
 
-nlohmann::json SendInput(const nlohmann::json& Arguments) {
+nlohmann::json SendInput(ControlInputSource& ControlInput, const nlohmann::json& Arguments) {
   if (Application::IsEditorScreenActive()) {
     return MakeAutomationError(
         EAutomationErrorCode::Conflict,
@@ -66,11 +65,12 @@ nlohmann::json SendInput(const nlohmann::json& Arguments) {
         .Y = GetOptional<int64_t>(Item, "y"),
     });
   }
-  InputManager& Input = InputManager::GetInstance();
-  return Input.GetControlInput().Send(Items, Input.IsHoldingInput());
+  return ControlInput.Send(Items);
 }
 
-void RegisterInputCommands(FAutomationSystemCommandRegistry& Registry) {
+void RegisterInputCommands(
+    FAutomationSystemCommandRegistry& Registry, ControlInputSource& ControlInput
+) {
   FAutomationSystemCommandDescriptor SendDescriptor;
   SendDescriptor.Name = "send_input";
   SendDescriptor.Description =
@@ -104,22 +104,25 @@ void RegisterInputCommands(FAutomationSystemCommandRegistry& Registry) {
       {"required", {"inputs"}},
       {"additionalProperties", false}
   };
-  SendDescriptor.Handler = SendInput;
+  SendDescriptor.Handler = [&ControlInput](const nlohmann::json& Arguments) {
+    return SendInput(ControlInput, Arguments);
+  };
   AutomationHelper::Detail::RegisterSystemCommandDescriptor(Registry, std::move(SendDescriptor));
   AutomationHelper::RegisterSystemCommand(
       Registry,
       "release_input",
       "Drop the input schedule, release everything and return the input to the player.",
-      [] {
-        FControlInput& Input = InputManager::GetInstance().GetControlInput();
-        Input.Release();
-        return Input.GetState();
+      [&ControlInput] {
+        ControlInput.Release();
+        return ControlInput.GetState();
       }
   );
 }
 }  // namespace
 
-void RegisterAutomationBuiltInCommands(FAutomationSystemCommandRegistry& Registry) {
+void RegisterAutomationBuiltInCommands(
+    FAutomationSystemCommandRegistry& Registry, ControlInputSource& ControlInput
+) {
   AutomationHelper::RegisterSystemCommand(
       Registry, "stop_engine_update", "Stop Engine updates at an update boundary.", [] {
         return Application::GetUpdateControl()->Stop();
@@ -152,7 +155,7 @@ void RegisterAutomationBuiltInCommands(FAutomationSystemCommandRegistry& Registr
       },
       AutomationParam<std::string>("operationId", "Operation ID returned at acceptance.")
   );
-  RegisterInputCommands(Registry);
+  RegisterInputCommands(Registry, ControlInput);
   AutomationHelper::RegisterSystemCommand(
       Registry, "start_simulation", "Start world simulation.", [] {
         return SetSimulationState("start_simulation", true);

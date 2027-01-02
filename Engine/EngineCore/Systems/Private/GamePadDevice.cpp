@@ -1,95 +1,33 @@
 #include "GamePadDevice.h"
 
-#include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 
-#include "BroccoliRaylib.h"
 #include "InputState.h"
 
 namespace {
 constexpr std::size_t GamepadButtonCount = static_cast<std::size_t>(EGamepadButton::Count);
 constexpr std::size_t GamepadAxisCount = 6;
 
-int ToRaylibGamepadButton(EGamepadButton Button) {
-  static constexpr std::array<int, GamepadButtonCount> ButtonMap = {
-      GAMEPAD_BUTTON_RIGHT_FACE_DOWN,
-      GAMEPAD_BUTTON_RIGHT_FACE_RIGHT,
-      GAMEPAD_BUTTON_RIGHT_FACE_LEFT,
-      GAMEPAD_BUTTON_RIGHT_FACE_UP,
-      GAMEPAD_BUTTON_MIDDLE_RIGHT,
-      GAMEPAD_BUTTON_MIDDLE_LEFT,
-      GAMEPAD_BUTTON_LEFT_FACE_UP,
-      GAMEPAD_BUTTON_LEFT_FACE_DOWN,
-      GAMEPAD_BUTTON_LEFT_FACE_LEFT,
-      GAMEPAD_BUTTON_LEFT_FACE_RIGHT,
-      GAMEPAD_BUTTON_LEFT_TRIGGER_1,
-      GAMEPAD_BUTTON_RIGHT_TRIGGER_1,
-      GAMEPAD_BUTTON_LEFT_THUMB,
-      GAMEPAD_BUTTON_RIGHT_THUMB,
-  };
-  const std::size_t Index = static_cast<std::size_t>(Button);
-  return Index < ButtonMap.size() ? ButtonMap[Index] : GAMEPAD_BUTTON_UNKNOWN;
-}
-
 bool IsValidButtonCode(int Code) {
   return Code >= 0 && static_cast<std::size_t>(Code) < GamepadButtonCount;
 }
-
-float NormalizeTrigger(float Value) { return std::clamp((Value + 1.0f) * 0.5f, 0.0f, 1.0f); }
 }  // namespace
 
 struct GamepadDevice::Impl {
-  int GamepadIndex = 0;
   std::array<bool, GamepadButtonCount> Buttons{};
   std::array<bool, GamepadButtonCount> PreviousButtons{};
   std::array<float, GamepadAxisCount> Axes{};
 };
 
-GamepadDevice::GamepadDevice(int PadIndex) : ImplPtr(new Impl()) {
-  ImplPtr->GamepadIndex = (std::max)(0, PadIndex - 1);
-}
+GamepadDevice::GamepadDevice() : ImplPtr(new Impl()) {}
 
 GamepadDevice::~GamepadDevice() { delete ImplPtr; }
 
-void GamepadDevice::Update() {
-  ImplPtr->PreviousButtons = ImplPtr->Buttons;
-  if (!IsGamepadAvailable(ImplPtr->GamepadIndex)) {
-    ImplPtr->Buttons.fill(false);
-    ImplPtr->Axes.fill(0.0f);
-    return;
-  }
-
-  for (std::size_t Index = 0; Index < GamepadButtonCount; ++Index) {
-    ImplPtr->Buttons[Index] = IsGamepadButtonDown(
-        ImplPtr->GamepadIndex, ToRaylibGamepadButton(static_cast<EGamepadButton>(Index))
-    );
-  }
-
-  ImplPtr->Axes[static_cast<int>(AxisID::LeftX)] =
-      ApplyStickDeadzone(GetGamepadAxisMovement(ImplPtr->GamepadIndex, GAMEPAD_AXIS_LEFT_X));
-  ImplPtr->Axes[static_cast<int>(AxisID::LeftY)] =
-      ApplyStickDeadzone(GetGamepadAxisMovement(ImplPtr->GamepadIndex, GAMEPAD_AXIS_LEFT_Y));
-  ImplPtr->Axes[static_cast<int>(AxisID::RightX)] =
-      ApplyStickDeadzone(GetGamepadAxisMovement(ImplPtr->GamepadIndex, GAMEPAD_AXIS_RIGHT_X));
-  ImplPtr->Axes[static_cast<int>(AxisID::RightY)] =
-      ApplyStickDeadzone(GetGamepadAxisMovement(ImplPtr->GamepadIndex, GAMEPAD_AXIS_RIGHT_Y));
-  ImplPtr->Axes[static_cast<int>(AxisID::LeftTrigger)] =
-      NormalizeTrigger(GetGamepadAxisMovement(ImplPtr->GamepadIndex, GAMEPAD_AXIS_LEFT_TRIGGER));
-  ImplPtr->Axes[static_cast<int>(AxisID::RightTrigger)] =
-      NormalizeTrigger(GetGamepadAxisMovement(ImplPtr->GamepadIndex, GAMEPAD_AXIS_RIGHT_TRIGGER));
-}
-
-void GamepadDevice::UpdateFromControl(const FInputState& State) {
+void GamepadDevice::Update(const FInputState& State) {
   ImplPtr->PreviousButtons = ImplPtr->Buttons;
   ImplPtr->Buttons = State.GamepadButtons;
   ImplPtr->Axes = State.GamepadAxes;
-}
-
-bool GamepadDevice::IsHoldingInput() const {
-  return std::ranges::contains(ImplPtr->Buttons, true) ||
-         std::ranges::any_of(ImplPtr->Axes, [](float Axis) { return Axis != 0.0f; });
 }
 
 bool GamepadDevice::HasInputThisFrame() const {
@@ -121,12 +59,4 @@ float GamepadDevice::GetAxis(int AxisId) const {
     return ImplPtr->Axes[AxisId];
   }
   return 0.0f;
-}
-
-float GamepadDevice::ApplyStickDeadzone(float Value) {
-  constexpr float Deadzone = 0.2f;
-  Value = std::clamp(Value, -1.0f, 1.0f);
-  if (std::abs(Value) < Deadzone) return 0.0f;
-  if (Value > 0.0f) return (Value - Deadzone) / (1.0f - Deadzone);
-  return (Value + Deadzone) / (1.0f - Deadzone);
 }
